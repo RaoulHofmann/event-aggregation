@@ -1,44 +1,38 @@
 <script setup>
 import { ref } from 'vue';
-import { useForm } from '@inertiajs/vue3';
+import { router } from '@inertiajs/vue3';
 import ActionMessage from '@/Components/ActionMessage.vue';
 import ActionSection from '@/Components/ActionSection.vue';
-import DialogModal from '@/Components/DialogModal.vue';
 import InputError from '@/Components/InputError.vue';
 import PrimaryButton from '@/Components/PrimaryButton.vue';
-import SecondaryButton from '@/Components/SecondaryButton.vue';
-import TextInput from '@/Components/TextInput.vue';
+import { getSupabase, supabaseConfig } from '@/Lib/supabase';
 
 defineProps({
     sessions: Array,
 });
 
-const confirmingLogout = ref(false);
-const passwordInput = ref(null);
+const config = supabaseConfig();
+const busy = ref(false);
+const done = ref(false);
+const error = ref('');
 
-const form = useForm({
-    password: '',
-});
-
-const confirmLogout = () => {
-    confirmingLogout.value = true;
-
-    setTimeout(() => passwordInput.value.focus(), 250);
-};
-
-const logoutOtherBrowserSessions = () => {
-    form.delete(route('other-browser-sessions.destroy'), {
+// Ends the other Supabase sessions, then the other EventJunction sessions.
+const logoutOtherBrowserSessions = async () => {
+    busy.value = true;
+    done.value = false;
+    error.value = '';
+    try {
+        const supabase = await getSupabase(config);
+        await supabase.auth.signOut({ scope: 'others' });
+    } catch {
+        // The Laravel sessions are still ended below.
+    }
+    router.delete(route('other-browser-sessions.destroy'), {
         preserveScroll: true,
-        onSuccess: () => closeModal(),
-        onError: () => passwordInput.value.focus(),
-        onFinish: () => form.reset(),
+        onSuccess: () => { done.value = true; },
+        onError: () => { error.value = 'Could not sign out your other sessions. Try again.'; },
+        onFinish: () => { busy.value = false; },
     });
-};
-
-const closeModal = () => {
-    confirmingLogout.value = false;
-
-    form.reset();
 };
 </script>
 
@@ -53,11 +47,10 @@ const closeModal = () => {
         </template>
 
         <template #content>
-            <div class="max-w-xl text-sm text-gray-600 dark:text-gray-400">
-                If necessary, you may log out of all of your other browser sessions across all of your devices. Some of your recent sessions are listed below; however, this list may not be exhaustive. If you feel your account has been compromised, you should also update your password.
+            <div class="max-w-xl text-sm text-gray-600">
+                You can sign out of every other browser and device. If you think someone else has access to your account, also change your password.
             </div>
 
-            <!-- Other Browser Sessions -->
             <div v-if="sessions.length > 0" class="mt-5 space-y-6">
                 <div v-for="(session, i) in sessions" :key="i" class="flex items-center">
                     <div>
@@ -88,54 +81,15 @@ const closeModal = () => {
             </div>
 
             <div class="flex items-center mt-5">
-                <PrimaryButton @click="confirmLogout">
+                <PrimaryButton :class="{ 'opacity-25': busy }" :disabled="busy" @click="logoutOtherBrowserSessions">
                     Log Out Other Browser Sessions
                 </PrimaryButton>
 
-                <ActionMessage :on="form.recentlySuccessful" class="ms-3">
+                <ActionMessage :on="done" class="ms-3">
                     Done.
                 </ActionMessage>
             </div>
-
-            <!-- Log Out Other Devices Confirmation Modal -->
-            <DialogModal :show="confirmingLogout" @close="closeModal">
-                <template #title>
-                    Log Out Other Browser Sessions
-                </template>
-
-                <template #content>
-                    Please enter your password to confirm you would like to log out of your other browser sessions across all of your devices.
-
-                    <div class="mt-4">
-                        <TextInput
-                            ref="passwordInput"
-                            v-model="form.password"
-                            type="password"
-                            class="mt-1 block w-3/4"
-                            placeholder="Password"
-                            autocomplete="current-password"
-                            @keyup.enter="logoutOtherBrowserSessions"
-                        />
-
-                        <InputError :message="form.errors.password" class="mt-2" />
-                    </div>
-                </template>
-
-                <template #footer>
-                    <SecondaryButton @click="closeModal">
-                        Cancel
-                    </SecondaryButton>
-
-                    <PrimaryButton
-                        class="ms-3"
-                        :class="{ 'opacity-25': form.processing }"
-                        :disabled="form.processing"
-                        @click="logoutOtherBrowserSessions"
-                    >
-                        Log Out Other Browser Sessions
-                    </PrimaryButton>
-                </template>
-            </DialogModal>
+            <InputError :message="error" class="mt-2" />
         </template>
     </ActionSection>
 </template>

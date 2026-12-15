@@ -1,6 +1,5 @@
 <script setup>
-import { ref, computed, watch } from 'vue';
-import { router, useForm, usePage } from '@inertiajs/vue3';
+import { onMounted, ref } from 'vue';
 import ActionSection from '@/Components/ActionSection.vue';
 import ConfirmsPassword from '@/Components/ConfirmsPassword.vue';
 import DangerButton from '@/Components/DangerButton.vue';
@@ -9,98 +8,94 @@ import InputLabel from '@/Components/InputLabel.vue';
 import PrimaryButton from '@/Components/PrimaryButton.vue';
 import SecondaryButton from '@/Components/SecondaryButton.vue';
 import TextInput from '@/Components/TextInput.vue';
+import { friendlyError, getSupabase, supabaseConfig } from '@/Lib/supabase';
 
-const props = defineProps({
-    requiresConfirmation: Boolean,
-});
+// Two-factor sign-in with an authenticator app, using Supabase MFA (TOTP).
+const config = supabaseConfig();
+const loading = ref(true);
+const noSession = ref(false);
+const busy = ref(false);
+const error = ref('');
+const factor = ref(null);
+const enrolment = ref(null);
+const code = ref('');
 
-const page = usePage();
-const enabling = ref(false);
-const confirming = ref(false);
-const disabling = ref(false);
-const qrCode = ref(null);
-const setupKey = ref(null);
-const recoveryCodes = ref([]);
+const supabase = () => getSupabase(config);
 
-const confirmationForm = useForm({
-    code: '',
-});
-
-const twoFactorEnabled = computed(
-    () => ! enabling.value && page.props.auth.user?.two_factor_enabled,
-);
-
-watch(twoFactorEnabled, () => {
-    if (! twoFactorEnabled.value) {
-        confirmationForm.reset();
-        confirmationForm.clearErrors();
+const load = async () => {
+    loading.value = true;
+    error.value = '';
+    try {
+        const client = await supabase();
+        const { data: session } = await client.auth.getSession();
+        noSession.value = !session.session;
+        if (noSession.value) return;
+        const { data, error: listError } = await client.auth.mfa.listFactors();
+        if (listError) throw listError;
+        factor.value = data.totp.find((item) => item.status === 'verified') ?? null;
+        // Clear set-ups that were started but never finished.
+        await Promise.all(data.all
+            .filter((item) => item.factor_type === 'totp' && item.status !== 'verified')
+            .map((item) => client.auth.mfa.unenroll({ factorId: item.id })));
+    } catch (e) {
+        error.value = friendlyError(e);
+    } finally {
+        loading.value = false;
     }
-});
-
-const enableTwoFactorAuthentication = () => {
-    enabling.value = true;
-
-    router.post(route('two-factor.enable'), {}, {
-        preserveScroll: true,
-        onSuccess: () => Promise.all([
-            showQrCode(),
-            showSetupKey(),
-            showRecoveryCodes(),
-        ]),
-        onFinish: () => {
-            enabling.value = false;
-            confirming.value = props.requiresConfirmation;
-        },
-    });
 };
 
-const showQrCode = () => {
-    return axios.get(route('two-factor.qr-code')).then(response => {
-        qrCode.value = response.data.svg;
-    });
+onMounted(load);
+
+const enable = async () => {
+    busy.value = true;
+    error.value = '';
+    try {
+        const client = await supabase();
+        const { data, error: enrolError } = await client.auth.mfa.enroll({ factorType: 'totp', friendlyName: `Authenticator ${new Date().toISOString().slice(0, 10)}` });
+        if (enrolError) throw enrolError;
+        enrolment.value = data;
+    } catch (e) {
+        error.value = friendlyError(e);
+    }
+    busy.value = false;
 };
 
-const showSetupKey = () => {
-    return axios.get(route('two-factor.secret-key')).then(response => {
-        setupKey.value = response.data.secretKey;
-    });
-}
-
-const showRecoveryCodes = () => {
-    return axios.get(route('two-factor.recovery-codes')).then(response => {
-        recoveryCodes.value = response.data;
-    });
+const confirm = async () => {
+    busy.value = true;
+    error.value = '';
+    try {
+        const client = await supabase();
+        const { error: verifyError } = await client.auth.mfa.challengeAndVerify({ factorId: enrolment.value.id, code: code.value.trim() });
+        if (verifyError) throw verifyError;
+        enrolment.value = null;
+        code.value = '';
+        await load();
+    } catch (e) {
+        error.value = friendlyError(e);
+    }
+    busy.value = false;
 };
 
-const confirmTwoFactorAuthentication = () => {
-    confirmationForm.post(route('two-factor.confirm'), {
-        errorBag: "confirmTwoFactorAuthentication",
-        preserveScroll: true,
-        preserveState: true,
-        onSuccess: () => {
-            confirming.value = false;
-            qrCode.value = null;
-            setupKey.value = null;
-        },
-    });
+const cancel = async () => {
+    const client = await supabase();
+    if (enrolment.value) await client.auth.mfa.unenroll({ factorId: enrolment.value.id });
+    enrolment.value = null;
+    code.value = '';
 };
 
-const regenerateRecoveryCodes = () => {
-    axios
-        .post(route('two-factor.recovery-codes'))
-        .then(() => showRecoveryCodes());
-};
-
-const disableTwoFactorAuthentication = () => {
-    disabling.value = true;
-
-    router.delete(route('two-factor.disable'), {
-        preserveScroll: true,
-        onSuccess: () => {
-            disabling.value = false;
-            confirming.value = false;
-        },
-    });
+const disable = async () => {
+    busy.value = true;
+    error.value = '';
+    try {
+        const client = await supabase();
+        const { error: unenrolError } = await client.auth.mfa.unenroll({ factorId: factor.value.id });
+        if (unenrolError) throw unenrolError;
+        await client.auth.refreshSession();
+        await load();
+    } catch (e) {
+        error.value = friendlyError(e);
+    }
+    busy.value = false;
 };
 </script>
 
@@ -115,139 +110,54 @@ const disableTwoFactorAuthentication = () => {
         </template>
 
         <template #content>
-            <h3 v-if="twoFactorEnabled && ! confirming" class="text-lg font-medium text-gray-900 dark:text-gray-100">
-                You have enabled two factor authentication.
-            </h3>
+            <p v-if="loading" class="text-sm text-gray-600" role="status">Checking your settings…</p>
 
-            <h3 v-else-if="twoFactorEnabled && confirming" class="text-lg font-medium text-gray-900 dark:text-gray-100">
-                Finish enabling two factor authentication.
-            </h3>
+            <div v-else-if="noSession" class="max-w-xl text-sm text-gray-600">
+                <p>Sign in again to manage two factor authentication.</p>
+                <div class="mt-5">
+                    <ConfirmsPassword @confirmed="load">
+                        <SecondaryButton>Sign in again</SecondaryButton>
+                    </ConfirmsPassword>
+                </div>
+            </div>
 
-            <h3 v-else class="text-lg font-medium text-gray-900 dark:text-gray-100">
-                You have not enabled two factor authentication.
-            </h3>
-
-            <div class="mt-3 max-w-xl text-sm text-gray-600 dark:text-gray-400">
-                <p>
-                    When two factor authentication is enabled, you will be prompted for a secure, random token during authentication. You may retrieve this token from your phone's Google Authenticator application.
+            <template v-else-if="enrolment">
+                <h3 class="text-lg font-medium text-gray-900">Finish enabling two factor authentication.</h3>
+                <p class="mt-3 max-w-xl text-sm text-gray-600">
+                    Scan this QR code with your authenticator app, or enter the setup key, then type the 6-digit code it shows.
                 </p>
-            </div>
-
-            <div v-if="twoFactorEnabled">
-                <div v-if="qrCode">
-                    <div class="mt-4 max-w-xl text-sm text-gray-600 dark:text-gray-400">
-                        <p v-if="confirming" class="font-semibold">
-                            To finish enabling two factor authentication, scan the following QR code using your phone's authenticator application or enter the setup key and provide the generated OTP code.
-                        </p>
-
-                        <p v-else>
-                            Two factor authentication is now enabled. Scan the following QR code using your phone's authenticator application or enter the setup key.
-                        </p>
+                <img :src="enrolment.totp.qr_code" alt="QR code for your authenticator app" class="mt-4 inline-block size-48 bg-white p-2" />
+                <p class="mt-4 max-w-xl text-sm text-gray-600">
+                    Setup key: <code class="select-all font-semibold">{{ enrolment.totp.secret }}</code>
+                </p>
+                <form class="mt-4" @submit.prevent="confirm">
+                    <InputLabel for="mfa-setup-code" value="Code" />
+                    <TextInput id="mfa-setup-code" v-model="code" type="text" inputmode="numeric" class="mt-1 block w-1/2" autofocus autocomplete="one-time-code" required />
+                    <div class="mt-5 flex gap-3">
+                        <PrimaryButton :class="{ 'opacity-25': busy }" :disabled="busy || code.trim().length < 6">Confirm</PrimaryButton>
+                        <SecondaryButton type="button" @click="cancel">Cancel</SecondaryButton>
                     </div>
+                </form>
+            </template>
 
-                    <div class="mt-4 p-2 inline-block bg-white" v-html="qrCode" />
-
-                    <div v-if="setupKey" class="mt-4 max-w-xl text-sm text-gray-600 dark:text-gray-400">
-                        <p class="font-semibold">
-                            Setup Key: <span v-html="setupKey"></span>
-                        </p>
-                    </div>
-
-                    <div v-if="confirming" class="mt-4">
-                        <InputLabel for="code" value="Code" />
-
-                        <TextInput
-                            id="code"
-                            v-model="confirmationForm.code"
-                            type="text"
-                            name="code"
-                            class="block mt-1 w-1/2"
-                            inputmode="numeric"
-                            autofocus
-                            autocomplete="one-time-code"
-                            @keyup.enter="confirmTwoFactorAuthentication"
-                        />
-
-                        <InputError :message="confirmationForm.errors.code" class="mt-2" />
-                    </div>
-                </div>
-
-                <div v-if="recoveryCodes.length > 0 && ! confirming">
-                    <div class="mt-4 max-w-xl text-sm text-gray-600 dark:text-gray-400">
-                        <p class="font-semibold">
-                            Store these recovery codes in a secure password manager. They can be used to recover access to your account if your two factor authentication device is lost.
-                        </p>
-                    </div>
-
-                    <div class="grid gap-1 max-w-xl mt-4 px-4 py-4 font-mono text-sm bg-gray-100 dark:bg-gray-900 dark:text-gray-100 rounded-lg">
-                        <div v-for="code in recoveryCodes" :key="code">
-                            {{ code }}
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <div class="mt-5">
-                <div v-if="! twoFactorEnabled">
-                    <ConfirmsPassword @confirmed="enableTwoFactorAuthentication">
-                        <PrimaryButton type="button" :class="{ 'opacity-25': enabling }" :disabled="enabling">
-                            Enable
-                        </PrimaryButton>
+            <template v-else>
+                <h3 class="text-lg font-medium text-gray-900">
+                    {{ factor ? 'You have enabled two factor authentication.' : 'You have not enabled two factor authentication.' }}
+                </h3>
+                <p class="mt-3 max-w-xl text-sm text-gray-600">
+                    When two factor authentication is on, you will be asked for a code from your authenticator app (such as Google Authenticator or 1Password) when you sign in.
+                    There are no recovery codes, so keep the app backed up.
+                </p>
+                <div class="mt-5">
+                    <ConfirmsPassword v-if="factor" @confirmed="disable">
+                        <DangerButton :class="{ 'opacity-25': busy }" :disabled="busy">Disable</DangerButton>
+                    </ConfirmsPassword>
+                    <ConfirmsPassword v-else @confirmed="enable">
+                        <PrimaryButton type="button" :class="{ 'opacity-25': busy }" :disabled="busy">Enable</PrimaryButton>
                     </ConfirmsPassword>
                 </div>
-
-                <div v-else>
-                    <ConfirmsPassword @confirmed="confirmTwoFactorAuthentication">
-                        <PrimaryButton
-                            v-if="confirming"
-                            type="button"
-                            class="me-3"
-                            :class="{ 'opacity-25': enabling }"
-                            :disabled="enabling"
-                        >
-                            Confirm
-                        </PrimaryButton>
-                    </ConfirmsPassword>
-
-                    <ConfirmsPassword @confirmed="regenerateRecoveryCodes">
-                        <SecondaryButton
-                            v-if="recoveryCodes.length > 0 && ! confirming"
-                            class="me-3"
-                        >
-                            Regenerate Recovery Codes
-                        </SecondaryButton>
-                    </ConfirmsPassword>
-
-                    <ConfirmsPassword @confirmed="showRecoveryCodes">
-                        <SecondaryButton
-                            v-if="recoveryCodes.length === 0 && ! confirming"
-                            class="me-3"
-                        >
-                            Show Recovery Codes
-                        </SecondaryButton>
-                    </ConfirmsPassword>
-
-                    <ConfirmsPassword @confirmed="disableTwoFactorAuthentication">
-                        <SecondaryButton
-                            v-if="confirming"
-                            :class="{ 'opacity-25': disabling }"
-                            :disabled="disabling"
-                        >
-                            Cancel
-                        </SecondaryButton>
-                    </ConfirmsPassword>
-
-                    <ConfirmsPassword @confirmed="disableTwoFactorAuthentication">
-                        <DangerButton
-                            v-if="! confirming"
-                            :class="{ 'opacity-25': disabling }"
-                            :disabled="disabling"
-                        >
-                            Disable
-                        </DangerButton>
-                    </ConfirmsPassword>
-                </div>
-            </div>
+            </template>
+            <InputError :message="error" class="mt-3" />
         </template>
     </ActionSection>
 </template>

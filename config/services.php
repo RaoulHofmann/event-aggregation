@@ -32,11 +32,19 @@ return [
 
     'turnstile' => [
         'site_key' => env('TURNSTILE_SITE_KEY'),
-        'secret' => env('TURNSTILE_SECRET_KEY'),
     ],
 
     'resend' => [
         'key' => env('RESEND_KEY'),
+    ],
+
+    'supabase' => [
+        // Project URL, e.g. https://PROJECT_REF.supabase.co. Falls back to the storage URL.
+        'url' => env('SUPABASE_URL', env('SUPABASE_STORAGE_URL')),
+        // Publishable (anon) key. It is sent to browsers.
+        'publishable_key' => env('SUPABASE_PUBLISHABLE_KEY'),
+        // Secret (service role) key. Server only: used to delete and import users.
+        'secret_key' => env('SUPABASE_SECRET_KEY'),
     ],
 
     'slack' => [

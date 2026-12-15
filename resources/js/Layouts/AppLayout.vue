@@ -20,6 +20,7 @@ import {
     PanelTop,
 } from "lucide-vue-next";
 import EventJunctionMark from "@/Components/EventJunctionMark.vue";
+import { signOut } from "@/Lib/supabase";
 import Dropdown from "@/Components/Dropdown.vue";
 import DropdownLink from "@/Components/DropdownLink.vue";
 defineProps({ title: { type: String, default: "Workspace" }, wide: Boolean });
@@ -151,7 +152,7 @@ const switchTeam = (t) =>
                         ><DropdownLink :href="route('profile.show')"
                             >Your profile</DropdownLink
                         >
-                        <form @submit.prevent="router.post(route('logout'))">
+                        <form @submit.prevent="signOut($page.props.supabase)">
                             <DropdownLink as="button">Log out</DropdownLink>
                         </form></template
                     ></Dropdown

@@ -35,7 +35,7 @@ Set `DB_SSLROOTCERT=/etc/eventjunction/supabase-ca.crt`. Stage the database URL 
 - When ready to cut over, stage the new `DATABASE_URL`, TLS settings, and CA file on the production Fly app, then deploy so the release command runs before new app machines serve traffic. Check `/up`, sign in with the bootstrap administrator, open /admin, verify approval and workspace creation, and reconnect integrations. Once you can sign in, you can remove the bootstrap credentials from Fly secrets. Preserve the old database during verification.
 - If rollback is needed, restore the previous database URL **and** its previous TLS settings, then redeploy. Writes in the new database will stay there. Import credentials, API tokens, and accounts from either database do not follow a connection switch.
 
-Supabase Auth is a separate project. Adopting it later will require mapping Supabase identities to Laravel users and preserving workspace membership, invitations, and API access.
+Sign-in has since moved to Supabase Auth. See [SUPABASE_AUTH.md](SUPABASE_AUTH.md).
 
 ## Event cover images
 
