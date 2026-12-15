@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ArrowRight, Clock3, MapPin } from "lucide-vue-next";
 
 const events = {
@@ -52,6 +52,60 @@ const response = computed(() =>
         2,
     ),
 );
+
+// The arrow is drawn between the card and the API panel after measuring
+// them, because the panel's height (and so its top edge) changes with its
+// width and the fonts available. Until then it uses the CSS fallback.
+const stage = ref(null);
+const card = ref(null);
+const panel = ref(null);
+// undefined: not measured yet (CSS fallback); null: no room, so no arrow.
+const arrow = ref(undefined);
+let observer;
+
+const drawArrow = () => {
+    if (!stage.value || !card.value || !panel.value) return;
+    const box = stage.value.getBoundingClientRect();
+    const c = card.value.getBoundingClientRect();
+    const p = panel.value.getBoundingClientRect();
+    if (getComputedStyle(panel.value).position !== "absolute") {
+        arrow.value = null;
+        return;
+    }
+    const cardRight = c.right - box.left;
+    // Aim at the part of the panel's top edge that is clear of the card.
+    const end = {
+        x: Math.min(Math.max(p.left - box.left + p.width * 0.42, cardRight + 70), p.right - box.left - 30),
+        y: p.top - box.top - 8,
+    };
+    const start = {
+        x: cardRight + 6,
+        y: Math.max(c.top - box.top + 32, Math.min(c.top - box.top + c.height * 0.42, end.y - 80)),
+    };
+    if (end.y - start.y < 50 || end.x - start.x < 40) {
+        arrow.value = null;
+        return;
+    }
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    arrow.value = {
+        width: box.width,
+        height: box.height,
+        path: `M${start.x} ${start.y} C ${start.x + dx * 0.85} ${start.y - 12}, ${end.x + 14} ${start.y + dy * 0.3}, ${end.x} ${end.y}`,
+        head: `M${end.x - 11} ${end.y - 14} L${end.x} ${end.y} L${end.x + 11} ${end.y - 14}`,
+        // Beside the curve, on the side away from the card.
+        labelX: Math.min(end.x + 24, box.width - 96),
+        labelY: start.y + dy * 0.35,
+    };
+};
+
+onMounted(() => {
+    observer = new ResizeObserver(drawArrow);
+    [stage, card, panel].forEach((el) => el.value && observer.observe(el.value));
+    drawArrow();
+});
+onBeforeUnmount(() => observer?.disconnect());
+watch(selected, () => nextTick(drawArrow));
 </script>
 
 <template>
@@ -59,8 +113,8 @@ const response = computed(() =>
         <div class="demo-masthead">
             <span>EVENTJUNCTION / ONE EVENT, TWO WAYS</span><span class="example-label">Example data</span>
         </div>
-        <div class="demo-stage">
-            <article class="demo-event" :class="event.colour">
+        <div ref="stage" class="demo-stage">
+            <article ref="card" class="demo-event" :class="event.colour">
                 <header>
                     <span>{{ event.category }}</span><span class="origin">{{ event.origin }}</span>
                 </header>
@@ -76,15 +130,24 @@ const response = computed(() =>
                     <span><MapPin aria-hidden="true" />{{ event.location }}</span>
                 </p>
             </article>
-            <p class="data-label" aria-hidden="true">same event,<br />as data</p>
-            <svg class="data-arrow" aria-hidden="true" viewBox="0 0 140 190" fill="none">
-                <path d="M10 18 C 80 8, 118 60, 96 176" />
-                <path d="M84 162 L96 178 L108 164" />
-            </svg>
-            <div class="demo-api">
+            <div ref="panel" class="demo-api">
                 <div class="api-head"><span>GET /api/v1/events/{{ event.id }}</span><span class="ok">200 OK</span></div>
                 <pre tabindex="0" aria-label="Example API response for this event"><code>{{ response }}</code></pre>
             </div>
+            <template v-if="arrow">
+                <svg class="data-arrow measured" aria-hidden="true" :width="arrow.width" :height="arrow.height" :viewBox="`0 0 ${arrow.width} ${arrow.height}`" fill="none">
+                    <path :d="arrow.path" />
+                    <path :d="arrow.head" />
+                </svg>
+                <p class="data-label measured" aria-hidden="true" :style="{ left: `${arrow.labelX}px`, top: `${arrow.labelY}px` }">same event,<br />as data</p>
+            </template>
+            <template v-else-if="arrow === undefined">
+                <p class="data-label" aria-hidden="true">same event,<br />as data</p>
+                <svg class="data-arrow" aria-hidden="true" viewBox="0 0 140 190" fill="none">
+                    <path d="M10 18 C 80 8, 118 60, 96 176" />
+                    <path d="M84 162 L96 178 L108 164" />
+                </svg>
+            </template>
         </div>
         <div class="demo-controls">
             <div class="demo-switch" role="group" aria-label="Example event">
@@ -229,6 +292,14 @@ const response = computed(() =>
     stroke-width: 2.5;
     stroke-linecap: round;
     stroke-linejoin: round;
+}
+.data-arrow.measured {
+    left: 0;
+    top: 0;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    pointer-events: none;
 }
 .demo-api {
     position: absolute;
