@@ -104,7 +104,8 @@ const copy = async () => {
     font:
         14px/1.8 "Courier New",
         monospace;
-    white-space: pre;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
     tab-size: 2;
 }
 .api-response {
@@ -139,7 +140,7 @@ const copy = async () => {
 }
 .source-summary span {
     display: block;
-    color: #cabca6;
-    font-size: 11px;
+    color: #d8ccb6;
+    font-size: 13px;
 }
 </style>

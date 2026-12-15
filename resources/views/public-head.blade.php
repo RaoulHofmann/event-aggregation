@@ -12,6 +12,7 @@
     <meta name="description" content="{{ $metadata['description'] }}">
     <meta property="og:type" content="{{ $metadata['type'] ?? 'website' }}">
     <meta property="og:site_name" content="EventJunction">
+    <meta property="og:locale" content="en_AU">
     <meta property="og:title" content="{{ $metadata['title'] }}">
     <meta property="og:description" content="{{ $metadata['description'] }}">
     <meta property="og:url" content="{{ $canonicalUrl }}">

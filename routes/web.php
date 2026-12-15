@@ -51,8 +51,11 @@ Route::get('/', fn () => Inertia::render('Welcome', [
 
 Route::get('/sitemap.xml', fn () => response()->view('sitemap', [
     'urls' => [
-        ...array_map(fn (string $name) => PublicSite::url(route($name, absolute: false)), array_keys(config('public-site.pages'))),
-        ...BlogPost::published()->orderBy('id')->pluck('slug')->map(fn (string $slug) => PublicSite::url(route('blog.show', $slug, absolute: false))),
+        ...array_map(fn (string $name) => ['loc' => PublicSite::url(route($name, absolute: false))], array_keys(config('public-site.pages'))),
+        ...BlogPost::published()->orderBy('id')->get(['slug', 'published_at', 'updated_at'])->map(fn (BlogPost $post) => [
+            'loc' => PublicSite::url(route('blog.show', $post->slug, absolute: false)),
+            'lastmod' => max($post->published_at, $post->updated_at)?->toAtomString(),
+        ]),
     ],
 ])->header('Content-Type', 'application/xml; charset=UTF-8'))->name('sitemap');
 

@@ -82,8 +82,8 @@ const selected = computed(() => examples.find((workspace) => workspace.id === se
 
 <style scoped>
 .workspace-band {
-    background: #edf0e4;
-    border-bottom: 1px solid #ced4c2;
+    background: #fff0dc;
+    border-bottom: 1px solid #e3cfae;
 }
 .workspace-section {
     box-sizing: border-box;
@@ -92,10 +92,9 @@ const selected = computed(() => examples.find((workspace) => workspace.id === se
     padding-block: 64px;
 }
 .workspace-heading {
-    display: grid;
-    grid-template-columns: 1.25fr 1fr;
-    align-items: end;
-    gap: 28px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
     margin-bottom: 30px;
 }
 .picker-label {
@@ -113,9 +112,9 @@ const selected = computed(() => examples.find((workspace) => workspace.id === se
     letter-spacing: -0.045em;
 }
 .workspace-intro {
-    max-width: 480px;
+    max-width: 520px;
     margin: 0;
-    color: #4f5548;
+    color: #4d463c;
     font-size: 17px;
     line-height: 1.7;
 }
@@ -246,7 +245,6 @@ const selected = computed(() => examples.find((workspace) => workspace.id === se
     .workspace-section {
         padding-block: 42px;
     }
-    .workspace-heading,
     .workspace-demo,
     .workspace-rules {
         grid-template-columns: 1fr;
