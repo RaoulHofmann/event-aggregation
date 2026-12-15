@@ -4,6 +4,7 @@ namespace App\Actions\Jetstream;
 
 use App\Models\Team;
 use App\Models\User;
+use App\Services\SupabaseAuth;
 use Illuminate\Support\Facades\DB;
 use Laravel\Jetstream\Contracts\DeletesTeams;
 use Laravel\Jetstream\Contracts\DeletesUsers;
@@ -13,7 +14,7 @@ class DeleteUser implements DeletesUsers
     /**
      * Create a new action instance.
      */
-    public function __construct(protected DeletesTeams $deletesTeams)
+    public function __construct(protected DeletesTeams $deletesTeams, protected SupabaseAuth $supabase)
     {
     }
 
@@ -29,6 +30,11 @@ class DeleteUser implements DeletesUsers
             $user->deleteProfilePhoto();
             $user->tokens->each->delete();
             $user->delete();
+
+            // Last, so a Supabase failure rolls back the local deletion.
+            if (filled($user->supabase_id)) {
+                $this->supabase->deleteUser($user->supabase_id);
+            }
         });
     }
 

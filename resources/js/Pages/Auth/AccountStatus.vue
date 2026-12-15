@@ -2,6 +2,7 @@
 import { Head, Link } from "@inertiajs/vue3";
 import AuthenticationCard from "@/Components/AuthenticationCard.vue";
 import AuthenticationCardLogo from "@/Components/AuthenticationCardLogo.vue";
+import { signOut } from "@/Lib/supabase";
 
 defineProps({ status: { type: String, required: true } });
 
@@ -20,7 +21,7 @@ const messages = {
         <p class="mt-3 text-sm leading-6 text-slate-600">{{ messages[status]?.[1] }}</p>
         <div class="mt-6 flex flex-wrap gap-3">
             <Link :href="route('account.status')" class="workspace-primary">Check status</Link>
-            <Link :href="route('logout')" method="post" as="button" class="workspace-secondary">Sign out</Link>
+            <button type="button" class="workspace-secondary" @click="signOut($page.props.supabase)">Sign out</button>
         </div>
     </AuthenticationCard>
 </template>

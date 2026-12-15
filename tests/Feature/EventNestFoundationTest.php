@@ -10,6 +10,7 @@ use App\Services\ProvisionTeam;
 use App\Traits\SchemaManagement;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class EventNestFoundationTest extends TestCase
@@ -111,7 +112,14 @@ class EventNestFoundationTest extends TestCase
 
     public function test_registration_approval_provisions_a_complete_personal_workspace(): void
     {
-        $this->withSession(['registration_form_at' => now()->subSeconds(3)->timestamp])->post('/register', ['name' => 'New User', 'email' => 'new@example.com', 'password' => 'password', 'password_confirmation' => 'password', 'terms' => true])->assertRedirect(route('account.status'));
+        config(['services.supabase.url' => 'https://test-ref.supabase.co', 'services.supabase.publishable_key' => 'sb_publishable_test']);
+        $remoteId = '4f1c2b7e-5b8a-4b1e-9b6f-0c1d2e3f4a5b';
+        Http::fake(['https://test-ref.supabase.co/auth/v1/user' => Http::response([
+            'id' => $remoteId, 'email' => 'new@example.com', 'email_confirmed_at' => '2026-12-01T00:00:00Z',
+            'user_metadata' => ['name' => 'New User', 'terms_accepted' => true], 'factors' => [],
+        ])]);
+        $claims = rtrim(strtr(base64_encode(json_encode(['sub' => $remoteId, 'aal' => 'aal1'])), '+/', '-_'), '=');
+        $this->post('/auth/session', ['access_token' => "header.{$claims}.signature"])->assertRedirect(route('account.status'));
         $this->assertAuthenticated();
         $user = User::where('email', 'new@example.com')->firstOrFail();
         $this->assertNull($user->current_team_id);

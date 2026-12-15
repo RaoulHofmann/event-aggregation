@@ -22,6 +22,8 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
 
+require __DIR__.'/auth.php';
+
 Route::get('/pricing', fn () => Inertia::render('Pricing'))->name('pricing');
 
 Route::get('/docs/api', fn () => Inertia::render('Docs/Api'))->name('docs.api');
