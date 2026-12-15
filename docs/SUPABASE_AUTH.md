@@ -61,9 +61,42 @@ php artisan eventjunction:import-users-to-supabase
 - Each user is created in Supabase, marked confirmed, with their existing bcrypt password hash, so they keep their password.
 - Users already in Supabase are skipped and linked by email the first time they sign in.
 - Two-factor secrets can't be moved. The command lists the people who had two-factor on; ask them to set it up again under **Profile**.
-- The bootstrap administrator from `eventjunction:bootstrap-admin` is imported like anyone else. On a new database, run the import after the bootstrap, or create the same email in Supabase.
+- `eventjunction:bootstrap-admin` now creates the first administrator in Supabase Auth too, with `EVENTJUNCTION_ADMIN_PASSWORD`. It needs `SUPABASE_SECRET_KEY`.
 
 The old `password` and `two_factor_*` columns are no longer read. Drop them once everyone has moved over.
+
+## Or start fresh
+
+To discard all existing data instead of importing it, reset the database and seed a new administrator. **This permanently deletes every user, workspace, event, integration and API key.** Back up first if anything might be needed.
+
+1. Set the Supabase secrets above, plus the administrator to create:
+
+   ```sh
+   flyctl secrets set --app event-aggregator \
+     EVENTJUNCTION_ADMIN_EMAIL='you@example.com' \
+     EVENTJUNCTION_ADMIN_PASSWORD='16 to 72 characters'
+   ```
+
+2. Deploy a version that includes the Supabase-aware `eventjunction:bootstrap-admin`.
+3. In the Supabase SQL editor, drop the workspace schemas. `migrate:fresh` only clears the `public` tables:
+
+   ```sql
+   DO $$ DECLARE s text; BEGIN
+     FOR s IN SELECT schema_name FROM information_schema.schemata WHERE schema_name ~ '^team_[a-f0-9]{32}$' LOOP
+       EXECUTE format('DROP SCHEMA %I CASCADE', s);
+     END LOOP;
+   END $$;
+   ```
+
+4. Rebuild the tables and seed the administrator:
+
+   ```sh
+   flyctl ssh console --app event-aggregator -C "sh -c 'php /var/www/html/artisan migrate:fresh --force && php /var/www/html/artisan teams:migrate && php /var/www/html/artisan eventjunction:bootstrap-admin'"
+   ```
+
+5. Sign in at `/login` with the administrator email and password. Then remove `EVENTJUNCTION_ADMIN_PASSWORD` from Fly secrets.
+
+Images in the `eventjunction-images` storage bucket are not removed. Empty the bucket in Supabase Storage if you want those gone too. Users left over in Supabase Auth from earlier tests can be deleted under **Authentication → Users**. A leftover sign-in with the administrator's email links to the new account on first sign-in, and keeps its existing Supabase password.
 
 ## Not covered
 

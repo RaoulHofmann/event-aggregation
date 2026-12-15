@@ -4,12 +4,14 @@ namespace Tests\Feature;
 
 use App\Models\Event;
 use App\Models\ProviderConnection;
+use App\Models\Team;
 use App\Models\User;
 use App\Services\ProvisionTeam;
 use App\Traits\SchemaManagement;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Hash;
+use Illuminate\Http\Client\Request as HttpRequest;
+use Illuminate\Support\Facades\Http;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
@@ -111,16 +113,50 @@ class PlatformAdministrationTest extends TestCase
         $this->artisan('eventjunction:bootstrap-admin')->assertFailed();
 
         config(['eventjunction.bootstrap_admin_email' => 'admin@example.test', 'eventjunction.bootstrap_admin_password' => 'temporary-test-credential']);
+        // Supabase isn't configured yet, so nothing is created.
+        $this->artisan('eventjunction:bootstrap-admin')->assertFailed();
+        $this->assertDatabaseCount('users', 0);
+
+        config(['services.supabase.url' => 'https://test-ref.supabase.co', 'services.supabase.secret_key' => 'sb_secret_test']);
+        Http::fake(['https://test-ref.supabase.co/auth/v1/admin/users' => Http::response(['id' => '33333333-3333-4333-8333-333333333333'])]);
         $this->artisan('eventjunction:bootstrap-admin')->assertSuccessful();
         $admin = User::where('email', 'admin@example.test')->firstOrFail();
         $this->assertTrue($admin->isPlatformAdmin());
-        $this->assertTrue(Hash::check('temporary-test-credential', $admin->password));
+        $this->assertSame('33333333-3333-4333-8333-333333333333', $admin->supabase_id);
+        $this->assertNull($admin->getRawOriginal('password'));
         $this->assertTrue($admin->currentTeam->personal_team);
+        Http::assertSent(fn (HttpRequest $request) => $request['email'] === 'admin@example.test'
+            && $request['password'] === 'temporary-test-credential'
+            && $request['email_confirm'] === true);
+
         config(['eventjunction.bootstrap_admin_password' => null]);
         $this->artisan('eventjunction:bootstrap-admin')->assertSuccessful();
-        $this->assertSame($admin->password, $admin->refresh()->password);
+        Http::assertSentCount(1);
         $this->assertDatabaseCount('users', 1);
         $this->assertDatabaseCount('teams', 1);
+    }
+
+    public function test_bootstrap_removes_the_supabase_user_when_provisioning_fails(): void
+    {
+        config([
+            'eventjunction.bootstrap_admin_email' => 'admin@example.test',
+            'eventjunction.bootstrap_admin_password' => 'temporary-test-credential',
+            'services.supabase.url' => 'https://test-ref.supabase.co',
+            'services.supabase.secret_key' => 'sb_secret_test',
+        ]);
+        Http::fake(['https://test-ref.supabase.co/auth/v1/admin/users*' => Http::response(['id' => '33333333-3333-4333-8333-333333333333'])]);
+        $this->app->instance(ProvisionTeam::class, new class extends ProvisionTeam
+        {
+            public function create(User $user, string $name, bool $personal = false): Team
+            {
+                throw new \RuntimeException('Schema creation failed.');
+            }
+        });
+
+        $this->artisan('eventjunction:bootstrap-admin')->assertFailed();
+        $this->assertDatabaseCount('users', 0);
+        Http::assertSent(fn (HttpRequest $request) => $request->method() === 'DELETE'
+            && str_ends_with($request->url(), '/auth/v1/admin/users/33333333-3333-4333-8333-333333333333'));
     }
 
     public function test_workspace_support_ticket_is_visible_only_to_platform_administrators(): void
