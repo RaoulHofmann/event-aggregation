@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="{{ str_replace('_', '-', app()->getLocale()) }}">
+<html lang="en-AU">
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -20,7 +20,10 @@
             <script async src="https://www.googletagmanager.com/gtm.js?id={{ $tagManagerId }}"></script>
         @endif
 
+        <link rel="icon" href="{{ asset('favicon.ico') }}" sizes="32x32">
         <link rel="icon" type="image/svg+xml" href="{{ asset('eventjunction.svg') }}">
+        <link rel="apple-touch-icon" href="{{ asset('apple-touch-icon.png') }}">
+        <meta name="theme-color" content="#fff0dc">
 
         <!-- Fonts -->
         <link rel="preconnect" href="https://fonts.bunny.net">

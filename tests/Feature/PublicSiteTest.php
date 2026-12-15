@@ -33,6 +33,10 @@ class PublicSiteTest extends TestCase
             ->assertSee('<meta property="og:description" content="Event calendar software for teams.', false)
             ->assertSee('<meta name="twitter:description" content="Event calendar software for teams.', false)
             ->assertSee('property="og:image" content="https://example.test/eventjunction-social.png"', false)
+            ->assertSee('<html lang="en-AU">', false)
+            ->assertSee('<meta property="og:locale" content="en_AU">', false)
+            ->assertSee('<meta name="theme-color" content="#fff0dc">', false)
+            ->assertSee('rel="apple-touch-icon"', false)
             ->assertDontSee('noindex, nofollow')
             ->assertInertia(fn (Assert $page) => $page->where('pageTitle', config('public-site.pages.home.title')));
         $this->get('/login')->assertOk()->assertSee('noindex, nofollow')
@@ -83,11 +87,15 @@ class PublicSiteTest extends TestCase
         $this->assertSame('https://example.test/', $data['url']);
         $this->assertSame(config('public-site.pages.home.description'), $data['description']);
         $this->assertSame(0, $data['offers']['price']);
+        $this->assertSame('AUD', $data['offers']['priceCurrency']);
+        $this->assertSame('Web', $data['operatingSystem']);
         $this->assertSame(2, preg_match_all('~<script type="application/ld\+json">(.+?)</script>~s', $html, $blocks));
         $website = json_decode($blocks[1][1], true, flags: JSON_THROW_ON_ERROR);
         $this->assertSame('WebSite', $website['@type']);
         $this->assertSame('EventJunction', $website['name']);
         $this->assertSame('https://example.test/', $website['url']);
+        $this->assertSame('Organization', $website['publisher']['@type']);
+        $this->assertSame('https://example.test/apple-touch-icon.png', $website['publisher']['logo']);
         $this->get('/pricing')->assertOk()->assertDontSee('application/ld+json', false);
     }
 

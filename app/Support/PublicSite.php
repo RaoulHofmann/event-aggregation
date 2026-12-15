@@ -20,8 +20,9 @@ class PublicSite
             'description' => config('public-site.pages.home.description'),
             'image' => self::url('eventjunction-social.png'),
             'applicationCategory' => 'BusinessApplication',
+            'operatingSystem' => 'Web',
             'isAccessibleForFree' => true,
-            'offers' => ['@type' => 'Offer', 'price' => 0, 'url' => self::url('pricing')],
+            'offers' => ['@type' => 'Offer', 'price' => 0, 'priceCurrency' => 'AUD', 'url' => self::url('pricing')],
         ];
     }
 
@@ -33,6 +34,19 @@ class PublicSite
             '@id' => self::url().'#website',
             'name' => 'EventJunction',
             'url' => self::url(),
+            'inLanguage' => 'en-AU',
+            'publisher' => self::organization(),
+        ];
+    }
+
+    public static function organization(): array
+    {
+        return [
+            '@type' => 'Organization',
+            '@id' => self::url().'#organization',
+            'name' => 'EventJunction',
+            'url' => self::url(),
+            'logo' => self::url('apple-touch-icon.png'),
         ];
     }
 }

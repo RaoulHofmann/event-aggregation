@@ -52,7 +52,8 @@ class BlogTest extends TestCase
             ->assertDontSee('<script>alert(1)</script>', false)
             ->assertDontSee('href="javascript:', false)
             ->assertDontSee('noindex, nofollow');
-        $this->get('/sitemap.xml')->assertOk()->assertSee('https://eventjunction.app'.$path);
+        $this->get('/sitemap.xml')->assertOk()->assertSee('https://eventjunction.app'.$path)
+            ->assertSee('<lastmod>'.$post->fresh()->updated_at->toAtomString().'</lastmod>', false);
 
         $this->travel(1)->days();
         $this->actingAs($admin, 'web')
