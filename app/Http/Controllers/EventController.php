@@ -137,13 +137,17 @@ class EventController extends Controller
 
     public function versioned(Request $request)
     {
-        $filters = $request->validate(['source' => ['nullable', 'in:'.implode(',', InboundSources::EVENT_SOURCES)], 'status' => ['nullable', 'in:draft,published,cancelled'], 'starts_after' => ['nullable', 'date'], 'starts_before' => ['nullable', 'date'], 'per_page' => ['nullable', 'integer', 'min:1', 'max:100'], 'page' => ['nullable', 'integer', 'min:1']]);
+        $filters = $request->validate(['source' => ['nullable', 'in:'.implode(',', InboundSources::EVENT_SOURCES)], 'status' => ['nullable', 'in:draft,published,cancelled,all'], 'sort' => ['nullable', 'in:starts_at,-starts_at,-id'], 'starts_after' => ['nullable', 'date'], 'starts_before' => ['nullable', 'date'], 'per_page' => ['nullable', 'integer', 'min:1', 'max:100'], 'page' => ['nullable', 'integer', 'min:1']]);
+        // Published only, soonest first, unless the caller asks otherwise.
+        $status = $filters['status'] ?? 'published';
+        $sort = $filters['sort'] ?? 'starts_at';
         $events = Event::with('template:id,name')
             ->when($filters['source'] ?? null, fn ($q, $v) => $q->where('source', $v))
-            ->when($filters['status'] ?? null, fn ($q, $v) => $q->where('status', $v))
+            ->when($status !== 'all', fn ($q) => $q->where('status', $status))
             ->when($filters['starts_after'] ?? null, fn ($q, $v) => $q->where('starts_at', '>=', $v))
             ->when($filters['starts_before'] ?? null, fn ($q, $v) => $q->where('starts_at', '<=', $v))
-            ->orderByDesc('id')->paginate($filters['per_page'] ?? 25)->withQueryString();
+            ->when($sort === '-id', fn ($q) => $q->orderByDesc('id'), fn ($q) => $q->orderByRaw('starts_at '.($sort === '-starts_at' ? 'desc' : 'asc').' nulls last')->orderBy('id'))
+            ->paginate($filters['per_page'] ?? 25)->withQueryString();
 
         return EventResource::collection($events);
     }

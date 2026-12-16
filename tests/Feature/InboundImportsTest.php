@@ -130,7 +130,7 @@ class InboundImportsTest extends TestCase
         DB::select("SELECT set_config('search_path', 'public', false)");
         $this->post('/integrations/imports/csv', ['file' => $csv('Updated upstream'), 'timezone' => 'Australia/Perth'])->assertRedirect();
 
-        $this->getJson('/api/v1/events?source=csv')->assertOk()
+        $this->getJson('/api/v1/events?source=csv&status=draft')->assertOk()
             ->assertJsonPath('meta.total', 1)->assertJsonPath('data.0.title', 'Local title')->assertJsonPath('data.0.status', 'draft');
         $this->setSchema($team->schema_name);
         $this->assertSame('Updated upstream', $event->fresh()->source_snapshot['title']);
@@ -174,7 +174,7 @@ class InboundImportsTest extends TestCase
         $this->post('/integrations/imports/website', $data)->assertRedirect(route('integrations.index'));
         $this->postJson('/integrations/imports/website', $data)->assertUnprocessable()
             ->assertJsonValidationErrors('preview');
-        $this->getJson('/api/v1/events?source=website')->assertOk()
+        $this->getJson('/api/v1/events?source=website&status=draft')->assertOk()
             ->assertJsonPath('meta.total', 1)->assertJsonPath('data.0.status', 'draft');
         Http::assertSentCount(1);
         Http::assertSent(fn ($request) => $request->method() === 'GET' && $request->url() === $url);
@@ -286,7 +286,7 @@ class InboundImportsTest extends TestCase
         DB::select("SELECT set_config('search_path', 'public', false)");
         (new SyncInboundEvents($team->id, $connection->id))->handle(app(ImportWriter::class));
 
-        $this->getJson('/api/v1/events?source=ics')->assertOk()
+        $this->getJson('/api/v1/events?source=ics&status=draft')->assertOk()
             ->assertJsonPath('data.0.title', 'Outlook open day')
             ->assertJsonPath('data.0.starts_at', '2026-12-03T02:00:00+00:00')
             ->assertJsonPath('data.0.status', 'draft');

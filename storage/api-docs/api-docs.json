@@ -18,14 +18,40 @@
                     "Events"
                 ],
                 "summary": "List native and imported events",
-                "description": "Returns event records and recurrence definitions. Use calendar occurrences for expanded dates.",
+                "description": "Returns event records and recurrence definitions, published events only and soonest start first unless status or sort say otherwise. Use calendar occurrences for expanded dates.",
                 "operationId": "7f33096a817e7236930659cbf660accb",
                 "parameters": [
                     {
                         "$ref": "#/components/parameters/Source"
                     },
                     {
-                        "$ref": "#/components/parameters/Status"
+                        "name": "status",
+                        "in": "query",
+                        "description": "Defaults to published. Use all to include drafts and cancelled events.",
+                        "schema": {
+                            "type": "string",
+                            "default": "published",
+                            "enum": [
+                                "published",
+                                "draft",
+                                "cancelled",
+                                "all"
+                            ]
+                        }
+                    },
+                    {
+                        "name": "sort",
+                        "in": "query",
+                        "description": "starts_at (soonest first, the default), -starts_at (latest first) or -id (newest record first). Events without a start come last.",
+                        "schema": {
+                            "type": "string",
+                            "default": "starts_at",
+                            "enum": [
+                                "starts_at",
+                                "-starts_at",
+                                "-id"
+                            ]
+                        }
                     },
                     {
                         "name": "starts_after",
@@ -1183,6 +1209,12 @@
                     "title": {
                         "type": "string"
                     },
+                    "image_url": {
+                        "description": "Public cover image URL for a published event with an uploaded cover.",
+                        "type": "string",
+                        "format": "uri",
+                        "nullable": true
+                    },
                     "description": {
                         "type": "string",
                         "nullable": true
@@ -1266,7 +1298,8 @@
                                     "ics",
                                     "csv",
                                     "wordpress",
-                                    "eventbrite"
+                                    "eventbrite",
+                                    "website"
                                 ]
                             },
                             "external_id": {
@@ -1341,6 +1374,12 @@
                     "title": {
                         "type": "string"
                     },
+                    "image_url": {
+                        "description": "Public cover image URL for a published event with an uploaded cover.",
+                        "type": "string",
+                        "format": "uri",
+                        "nullable": true
+                    },
                     "starts_at": {
                         "type": "string",
                         "format": "date-time"
@@ -1384,7 +1423,8 @@
                             "ics",
                             "csv",
                             "wordpress",
-                            "eventbrite"
+                            "eventbrite",
+                            "website"
                         ]
                     },
                     "source_url": {
@@ -1462,7 +1502,8 @@
                         "ics",
                         "csv",
                         "wordpress",
-                        "eventbrite"
+                        "eventbrite",
+                        "website"
                     ]
                 }
             },

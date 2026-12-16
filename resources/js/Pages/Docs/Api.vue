@@ -110,12 +110,21 @@ import ApiExample from "@/Components/ApiExample.vue";
                                     <tr>
                                         <td>status</td>
                                         <td>
-                                            <code>draft</code>,
-                                            <code>published</code>, or
-                                            <code>cancelled</code>. Use
-                                            <code>published</code> for a public
-                                            listing; authenticated results
-                                            otherwise include drafts.
+                                            Defaults to <code>published</code>.
+                                            Pass <code>draft</code> or
+                                            <code>cancelled</code> for those
+                                            events only, or <code>all</code> to
+                                            include every status.
+                                        </td>
+                                    </tr>
+                                    <tr>
+                                        <td>sort</td>
+                                        <td>
+                                            Defaults to <code>starts_at</code>,
+                                            soonest first. Use
+                                            <code>-starts_at</code> for latest
+                                            first or <code>-id</code> for the
+                                            most recently created records.
                                         </td>
                                     </tr>
                                     <tr>

@@ -122,12 +122,13 @@ class SwaggerAnnotations
     #[OA\Get(
         path: '/api/v1/events',
         summary: 'List native and imported events',
-        description: 'Returns event records and recurrence definitions. Use calendar occurrences for expanded dates.',
+        description: 'Returns event records and recurrence definitions, published events only and soonest start first unless status or sort say otherwise. Use calendar occurrences for expanded dates.',
         tags: ['Events'],
         security: [['apiKey' => []]],
         parameters: [
             new OA\Parameter(ref: '#/components/parameters/Source'),
-            new OA\Parameter(ref: '#/components/parameters/Status'),
+            new OA\Parameter(name: 'status', in: 'query', description: 'Defaults to published. Use all to include drafts and cancelled events.', schema: new OA\Schema(type: 'string', enum: ['published', 'draft', 'cancelled', 'all'], default: 'published')),
+            new OA\Parameter(name: 'sort', in: 'query', description: 'starts_at (soonest first, the default), -starts_at (latest first) or -id (newest record first). Events without a start come last.', schema: new OA\Schema(type: 'string', enum: ['starts_at', '-starts_at', '-id'], default: 'starts_at')),
             new OA\Parameter(name: 'starts_after', in: 'query', description: 'Inclusive lower bound on the event start.', schema: new OA\Schema(type: 'string', format: 'date-time')),
             new OA\Parameter(name: 'starts_before', in: 'query', description: 'Inclusive upper bound on the event start.', schema: new OA\Schema(type: 'string', format: 'date-time')),
             new OA\Parameter(name: 'page', in: 'query', schema: new OA\Schema(type: 'integer', minimum: 1)),
