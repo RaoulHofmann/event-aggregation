@@ -346,11 +346,11 @@ function inputType(parameter) {
                                 <div>
                                     <label :for="`param-${parameter.name}`" class="font-mono text-sm font-semibold text-slate-800">{{ parameter.name }}</label>
                                     <span v-if="parameter.required" class="ml-1 text-xs font-semibold text-red-700">required</span>
-                                    <p class="text-xs text-slate-500">{{ parameter.in }}<template v-if="resolve(parameter.schema)?.type"> · {{ resolve(parameter.schema).type }}</template></p>
+                                    <p class="text-xs text-slate-500">{{ parameter.in }}<template v-if="resolve(parameter.schema)?.type"> · {{ resolve(parameter.schema).type }}</template><template v-if="resolve(parameter.schema)?.default !== undefined"> · default {{ resolve(parameter.schema).default }}</template></p>
                                 </div>
                                 <div>
                                     <select v-if="resolve(parameter.schema)?.enum" :id="`param-${parameter.name}`" v-model="values[parameter.name]" class="workspace-input w-full">
-                                        <option value="">Any</option>
+                                        <option value="">{{ resolve(parameter.schema).default !== undefined ? `Default (${resolve(parameter.schema).default})` : "Any" }}</option>
                                         <option v-for="option in resolve(parameter.schema).enum" :key="option" :value="String(option)">{{ option }}</option>
                                     </select>
                                     <input v-else :id="`param-${parameter.name}`" v-model="values[parameter.name]" :type="inputType(parameter)" class="workspace-input w-full" :placeholder="resolve(parameter.schema)?.example !== undefined ? String(resolve(parameter.schema).example) : ''" />

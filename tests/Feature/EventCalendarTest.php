@@ -83,7 +83,29 @@ class EventCalendarTest extends TestCase
         DB::select("SELECT set_config('search_path','public',false)");
         $this->post('/events', ['title' => 'Basic draft', 'event_data' => [], 'status' => 'draft'])->assertRedirect();
         $this->postJson('/events', ['title' => 'Incomplete', 'event_data' => [], 'status' => 'published'])->assertUnprocessable()->assertJsonValidationErrors('starts_at');
-        $this->getJson('/api/v1/events')->assertOk()->assertJsonPath('data.0.title', 'Basic draft')->assertJsonPath('data.0.template.id', null);
+        $this->getJson('/api/v1/events?status=draft')->assertOk()->assertJsonPath('data.0.title', 'Basic draft')->assertJsonPath('data.0.template.id', null);
+    }
+
+    public function test_event_list_defaults_to_published_events_soonest_first(): void
+    {
+        $this->workspace();
+        $later = $this->series(['title' => 'Later', 'status' => 'published', 'recurrence' => null, 'starts_at' => Date::parse('2027-05-01T10:00Z'), 'ends_at' => Date::parse('2027-05-01T11:00Z')]);
+        $sooner = $this->series(['title' => 'Sooner', 'status' => 'published', 'recurrence' => null, 'starts_at' => Date::parse('2027-04-01T10:00Z'), 'ends_at' => Date::parse('2027-04-01T11:00Z')]);
+        $draft = $this->series(['title' => 'Draft', 'status' => 'draft', 'recurrence' => null, 'starts_at' => Date::parse('2027-03-01T10:00Z'), 'ends_at' => Date::parse('2027-03-01T11:00Z')]);
+        $cancelled = $this->series(['title' => 'Cancelled', 'status' => 'cancelled', 'recurrence' => null, 'starts_at' => Date::parse('2027-02-01T10:00Z'), 'ends_at' => Date::parse('2027-02-01T11:00Z')]);
+        $unscheduled = $this->series(['title' => 'Unscheduled', 'status' => 'draft', 'recurrence' => null, 'starts_at' => null, 'ends_at' => null]);
+
+        $ids = fn (string $query) => array_column($this->getJson('/api/v1/events'.$query)->assertOk()->json('data'), 'id');
+
+        $this->assertSame([$sooner->id, $later->id], $ids(''));
+        $this->assertSame([$draft->id, $unscheduled->id], $ids('?status=draft'));
+        $this->assertSame([$cancelled->id], $ids('?status=cancelled'));
+        $this->assertSame([$cancelled->id, $draft->id, $sooner->id, $later->id, $unscheduled->id], $ids('?status=all'));
+        $this->assertSame([$later->id, $sooner->id, $draft->id, $cancelled->id, $unscheduled->id], $ids('?status=all&sort=-starts_at'));
+        $this->assertSame([$unscheduled->id, $cancelled->id, $draft->id, $sooner->id, $later->id], $ids('?status=all&sort=-id'));
+        $this->assertSame([$sooner->id], $ids('?per_page=1'));
+        $this->getJson('/api/v1/events?status=archived')->assertUnprocessable()->assertJsonValidationErrors('status');
+        $this->getJson('/api/v1/events?sort=title')->assertUnprocessable()->assertJsonValidationErrors('sort');
     }
 
     public function test_occurrence_api_bounds_isolation_and_soft_deletes(): void
