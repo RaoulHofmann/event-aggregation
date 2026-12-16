@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Integrations\GoogleCalendarClient;
 use App\Integrations\GoogleCalendarException;
 use App\Integrations\GoogleReconnectRequired;
+use App\Integrations\Inbound\SourceTemplates;
 use App\Jobs\SyncGoogleCalendarEvents;
 use App\Models\EventTemplate;
 use App\Models\FieldTemplate;
@@ -109,7 +110,7 @@ class GoogleCalendarController extends Controller
             return to_route('integrations.index')->with('error', $error->getMessage());
         }
 
-        return Inertia::render('Integrations/GoogleCalendar', ['connection' => $record, 'calendars' => $calendars, 'eventTemplates' => EventTemplate::where('source', 'eventnest')->orderBy('name')->get(), 'fieldTemplates' => FieldTemplate::orderBy('label')->get()]);
+        return Inertia::render('Integrations/GoogleCalendar', ['connection' => $record, 'calendars' => $calendars, 'eventTemplates' => EventTemplate::where('source', 'eventnest')->orderBy('name')->get(), 'fieldTemplates' => FieldTemplate::orderBy('label')->get(), 'sourceFields' => SourceTemplates::DEFINITIONS['google_calendar']]);
     }
 
     public function update(Request $request, int $connection, GoogleCalendarClient $client)
@@ -117,7 +118,7 @@ class GoogleCalendarController extends Controller
         $this->owner($request);
         $record = $this->connection($connection);
         abort_if(in_array($record->status, ['disconnected', 'reconnect_required']), 422, 'Reconnect this Google account first.');
-        $data = $request->validate(['name' => ['required', 'string', 'max:255'], 'calendars' => ['required', 'array', 'min:1', 'max:10'], 'calendars.*' => ['required', 'string', 'max:1024', 'distinct'], 'template_id' => ['nullable', Rule::exists('event_templates', 'id')->where('source', 'eventnest')->whereNull('deleted_at')], 'field_mapping' => ['nullable', 'array'], 'field_mapping.*' => ['nullable', Rule::in(['title', 'description', 'starts_at', 'ends_at', 'timezone', 'location', 'status'])]]);
+        $data = $request->validate(['name' => ['required', 'string', 'max:255'], 'calendars' => ['required', 'array', 'min:1', 'max:10'], 'calendars.*' => ['required', 'string', 'max:1024', 'distinct'], 'template_id' => ['nullable', Rule::exists('event_templates', 'id')->where('source', 'eventnest')->whereNull('deleted_at')], 'field_mapping' => ['nullable', 'array'], 'field_mapping.*' => ['nullable', Rule::in(SourceTemplates::sources('google_calendar'))]]);
         $template = ! empty($data['template_id']) ? EventTemplate::findOrFail($data['template_id']) : null;
         $keys = FieldTemplate::whereIn('id', $template?->fields ?? [])->pluck('field_id')->all();
         if (array_diff(array_keys($data['field_mapping'] ?? []), $keys)) {
@@ -134,7 +135,13 @@ class GoogleCalendarController extends Controller
         DB::transaction(function () use ($record, $data, $available) {
             $active = ProviderConnection::whereKey($record->id)->lockForUpdate()->firstOrFail();
             abort_if(in_array($active->status, ['disconnected', 'reconnect_required']), 422, 'Reconnect this account first.');
-            $active->update(['name' => $data['name'], 'template_id' => $data['template_id'] ?? null, 'field_mapping' => $data['field_mapping'] ?? [], 'settings' => array_replace($active->settings ?? [], ['revision' => (string) Str::uuid(), 'calendars' => $available->only($data['calendars'])->values()->all()]), 'status' => 'queued', 'last_error' => null]);
+            $active->fill(['name' => $data['name'], 'settings' => array_replace($active->settings ?? [], ['revision' => (string) Str::uuid(), 'calendars' => $available->only($data['calendars'])->values()->all()]), 'status' => 'queued', 'last_error' => null]);
+            if (empty($data['template_id'])) {
+                app(SourceTemplates::class)->assign($active);
+            } else {
+                $active->fill(['template_id' => $data['template_id'], 'field_mapping' => $data['field_mapping'] ?? []]);
+            }
+            $active->save();
         });
         SyncGoogleCalendarEvents::dispatch($request->user()->current_team_id, $record->id);
 

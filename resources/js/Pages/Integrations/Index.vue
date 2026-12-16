@@ -37,7 +37,7 @@ const mappingFields = computed(() =>
             ?.fields?.includes(f.id),
     ),
 );
-const sourceFields = {
+const sourceFields = computed(() => ({
     title: "Event title",
     description: "Description",
     starts_at: "Start date/time",
@@ -45,7 +45,18 @@ const sourceFields = {
     timezone: "Timezone",
     location: "Location",
     status: "Status",
+    ...Object.fromEntries(
+        Object.entries(props.starterTemplates?.humanitix || {}).map(
+            ([key, field]) => [key, field.label],
+        ),
+    ),
+}));
+// The Humanitix starter template, once created, appears in eventTemplates like any other.
+const starterTemplateId = (record) => {
+    const id = record?.settings?.starter_template_id;
+    return props.eventTemplates.some((t) => t.id === id) ? id : "";
 };
+const canCreateTemplate = computed(() => !starterTemplateId(selected.value));
 const labels = {
     pending: "Not yet synced",
     needs_configuration: "Choose calendars",
@@ -61,7 +72,7 @@ const open = (record = null) => {
     form.reset();
     form.clearErrors();
     form.name = record?.name || "My Humanitix account";
-    form.template_id = record?.template_id || "";
+    form.template_id = record?.template_id || starterTemplateId(record);
     form.field_mapping = { ...(record?.field_mapping || {}) };
     showForm.value = true;
 };
@@ -136,7 +147,7 @@ const save = () =>
                     Import template:
                     {{
                         eventTemplates.find((t) => t.id === c.template_id)
-                            ?.name || "Provider default"
+                            ?.name || "Created on next sync"
                     }}
                     · Last successful sync:
                     {{
@@ -234,7 +245,7 @@ const save = () =>
                     Import template:
                     {{
                         eventTemplates.find((t) => t.id === c.template_id)
-                            ?.name || "Basic event"
+                            ?.name || "Created on next sync"
                     }}
                     · Last successful sync:
                     {{
@@ -365,7 +376,9 @@ const save = () =>
                             class="workspace-input"
                             @change="form.field_mapping = {}"
                         >
-                            <option value="">Provider default</option>
+                            <option v-if="canCreateTemplate" value="">
+                                Create a Humanitix template
+                            </option>
                             <option
                                 v-for="t in eventTemplates"
                                 :key="t.id"
@@ -374,6 +387,17 @@ const save = () =>
                                 {{ t.name }}
                             </option>
                         </select>
+                        <p
+                            v-if="form.template_id === ''"
+                            class="mt-2 text-xs text-slate-500"
+                        >
+                            Your workspace gets an editable template with
+                            {{
+                                Object.values(starterTemplates?.humanitix || {})
+                                    .map((field) => field.label)
+                                    .join(", ")
+                            }}, filled in from Humanitix.
+                        </p>
                         <p class="mt-2 text-xs text-slate-500">
                             Built-in title, dates, timezone, status and location
                             are imported automatically. Map additional template

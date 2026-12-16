@@ -127,6 +127,43 @@ class GoogleCalendarIntegrationTest extends TestCase
         $this->put('/integrations/google/'.$connection->id, ['name' => 'No'])->assertForbidden();
     }
 
+    public function test_configuring_without_a_template_creates_and_applies_a_google_calendar_template(): void
+    {
+        [$user, $team, $connection] = $this->connection();
+        $this->fakeEvents(Http::response(['items' => [$this->remote()]]));
+        Queue::fake();
+        $this->actingAs($user)->put('/integrations/google/'.$connection->id, ['name' => 'Google Calendar', 'calendars' => ['primary@example.com']])->assertRedirect(route('integrations.index'))->assertSessionHasNoErrors();
+        $this->setSchema($team->schema_name);
+        $connection->refresh();
+        $template = EventTemplate::findOrFail($connection->template_id);
+        $this->assertSame('Google Calendar events', $template->name);
+        $this->assertSame('eventnest', $template->source);
+        $this->assertEqualsCanonicalizing(['source_url', 'calendar'], array_values($connection->field_mapping));
+        $mapping = array_flip($connection->field_mapping);
+        app(SyncGoogleCalendar::class)->sync($connection);
+        $event = Event::firstOrFail();
+        $this->assertSame($template->id, $event->template_id);
+        $this->assertEquals([$mapping['source_url'] => 'https://calendar.google.com/calendar/event?eid=fixture', $mapping['calendar'] => 'Programme'], $event->event_data);
+        DB::select("SELECT set_config('search_path', 'public', false)");
+        $this->put('/integrations/google/'.$connection->id, ['name' => 'Google Calendar', 'calendars' => ['primary@example.com'], 'template_id' => $template->id, 'field_mapping' => [$mapping['calendar'] => 'calendar']])->assertSessionHasNoErrors();
+        $this->put('/integrations/google/'.$connection->id, ['name' => 'Google Calendar', 'calendars' => ['primary@example.com']])->assertSessionHasNoErrors();
+        $this->setSchema($team->schema_name);
+        $this->assertSame(1, EventTemplate::count());
+        $this->assertSame($template->id, $connection->fresh()->template_id);
+    }
+
+    public function test_connections_saved_without_a_template_get_one_on_their_next_sync(): void
+    {
+        [, , $connection] = $this->connection();
+        $this->assertNull($connection->template_id);
+        $this->fakeEvents(Http::response(['items' => [$this->remote()]]));
+        app(SyncGoogleCalendar::class)->sync($connection);
+        $template = EventTemplate::sole();
+        $this->assertSame('Google Calendar · Google events', $template->name);
+        $this->assertSame($template->id, $connection->fresh()->template_id);
+        $this->assertSame($template->id, Event::sole()->template_id);
+    }
+
     public function test_paginated_imports_templates_local_edits_and_deletes_are_google_get_only(): void
     {
         [$user, $team, $connection] = $this->connection();

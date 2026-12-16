@@ -21,6 +21,11 @@ class ImportWriter
                 throw new ImportException('The connection changed during import. Retry with the current settings.');
             }
             if (! in_array($active->provider, InboundSources::MANUAL, true)) {
+                if (! $active->template_id) {
+                    // Connections saved before starter templates were automatic get one on their next sync.
+                    app(SourceTemplates::class)->assign($active);
+                    $active->save();
+                }
                 $templateId = $active->template_id;
                 $mapping = $active->field_mapping ?? [];
             }

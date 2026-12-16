@@ -41,7 +41,7 @@ class IntegrationController extends Controller
 
     private function credentials(Request $request, bool $updating = false): array
     {
-        $data = $request->validate(['name' => ['required', 'string', 'max:255'], 'api_key' => [$updating ? 'nullable' : 'required', 'string', 'max:2048'], 'template_id' => ['nullable', Rule::exists('event_templates', 'id')->where('source', 'eventnest')->whereNull('deleted_at')], 'field_mapping' => ['nullable', 'array'], 'field_mapping.*' => ['nullable', Rule::in(['title', 'description', 'starts_at', 'ends_at', 'timezone', 'location', 'status'])]]);
+        $data = $request->validate(['name' => ['required', 'string', 'max:255'], 'api_key' => [$updating ? 'nullable' : 'required', 'string', 'max:2048'], 'template_id' => ['nullable', Rule::exists('event_templates', 'id')->where('source', 'eventnest')->whereNull('deleted_at')], 'field_mapping' => ['nullable', 'array'], 'field_mapping.*' => ['nullable', Rule::in(SourceTemplates::sources('humanitix'))]]);
         $template = ! empty($data['template_id']) ? EventTemplate::findOrFail($data['template_id']) : null;
         $keys = FieldTemplate::whereIn('id', $template?->fields ?? [])->pluck('field_id')->all();
         if (array_diff(array_keys($data['field_mapping'] ?? []), $keys)) {
@@ -51,11 +51,27 @@ class IntegrationController extends Controller
         return $data;
     }
 
+    /** Use the chosen template, or the integration's own starter template when none is chosen. */
+    private function template(ProviderConnection $record, array $v): void
+    {
+        if (empty($v['template_id'])) {
+            app(SourceTemplates::class)->assign($record);
+        } else {
+            $record->fill(['template_id' => $v['template_id'], 'field_mapping' => $v['field_mapping'] ?? []]);
+        }
+    }
+
     public function store(Request $request)
     {
         $this->owner($request);
         $v = $this->credentials($request);
-        $record = ProviderConnection::create(['provider' => 'humanitix', 'name' => $v['name'], 'credentials' => ['api_key' => $v['api_key']], 'status' => 'queued', 'template_id' => $v['template_id'] ?? null, 'field_mapping' => $v['field_mapping'] ?? []]);
+        $record = DB::transaction(function () use ($v) {
+            $record = new ProviderConnection(['provider' => 'humanitix', 'name' => $v['name'], 'credentials' => ['api_key' => $v['api_key']], 'status' => 'queued']);
+            $this->template($record, $v);
+            $record->save();
+
+            return $record;
+        });
         SyncHumanitixEvents::dispatch($request->user()->current_team_id, $record->id);
 
         return to_route('integrations.index')->with('success', 'Connection saved. First sync queued.');
@@ -68,7 +84,12 @@ class IntegrationController extends Controller
         abort_unless($record->provider === 'humanitix', 404);
         $v = $this->credentials($request, true);
         abort_if($record->status === 'disconnected' && empty($v['api_key']), 422, 'Enter an API key to reconnect.');
-        $record->update(['name' => $v['name'], 'credentials' => ! empty($v['api_key']) ? ['api_key' => $v['api_key']] : $record->credentials, 'template_id' => $v['template_id'] ?? null, 'field_mapping' => $v['field_mapping'] ?? [], 'status' => 'queued', 'last_error' => null]);
+        DB::transaction(function () use ($record, $v) {
+            $active = ProviderConnection::whereKey($record->id)->lockForUpdate()->firstOrFail();
+            $active->fill(['name' => $v['name'], 'credentials' => ! empty($v['api_key']) ? ['api_key' => $v['api_key']] : $active->credentials, 'status' => 'queued', 'last_error' => null]);
+            $this->template($active, $v);
+            $active->save();
+        });
         SyncHumanitixEvents::dispatch($request->user()->current_team_id, $record->id);
 
         return to_route('integrations.index')->with('success', 'Connection updated. Sync queued.');

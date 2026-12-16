@@ -8,11 +8,17 @@ const props = defineProps({
     calendars: Array,
     eventTemplates: Array,
     fieldTemplates: Array,
+    sourceFields: { type: Object, default: () => ({}) },
 });
+// The Google Calendar starter template, once created, appears in eventTemplates like any other.
+const starterTemplateId = (() => {
+    const id = props.connection.settings?.starter_template_id;
+    return props.eventTemplates.some((t) => t.id === id) ? id : "";
+})();
 const form = useForm({
     name: props.connection.name,
     calendars: (props.connection.settings?.calendars || []).map((c) => c.id),
-    template_id: props.connection.template_id || "",
+    template_id: props.connection.template_id || starterTemplateId,
     field_mapping: { ...(props.connection.field_mapping || {}) },
 });
 const fields = computed(() =>
@@ -30,6 +36,12 @@ const sources = {
     timezone: "Timezone",
     location: "Location",
     status: "Import status (draft)",
+    ...Object.fromEntries(
+        Object.entries(props.sourceFields).map(([key, field]) => [
+            key,
+            field.label,
+        ]),
+    ),
 };
 const save = () =>
     form.put(route("integrations.google.update", props.connection.id));
@@ -105,7 +117,9 @@ const save = () =>
                         class="workspace-input"
                         @change="form.field_mapping = {}"
                     >
-                        <option value="">Basic event — no custom fields</option>
+                        <option v-if="!starterTemplateId" value="">
+                            Create a Google Calendar template
+                        </option>
                         <option
                             v-for="template in eventTemplates"
                             :key="template.id"
@@ -114,6 +128,17 @@ const save = () =>
                             {{ template.name }}
                         </option>
                     </select>
+                    <p
+                        v-if="form.template_id === ''"
+                        class="mt-2 text-xs leading-5 text-slate-500"
+                    >
+                        Your workspace gets an editable template with
+                        {{
+                            Object.values(sourceFields)
+                                .map((field) => field.label)
+                                .join(", ")
+                        }}, filled in from Google Calendar.
+                    </p>
                     <p class="mt-2 text-xs leading-5 text-slate-500">
                         Title, dates, timezone, description and location are
                         imported automatically. Map any additional fields below.
