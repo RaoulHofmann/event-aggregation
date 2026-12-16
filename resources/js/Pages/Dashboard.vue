@@ -137,7 +137,7 @@ const date = (e) =>
                     <Link
                         v-for="event in recentEvents"
                         :key="event.id"
-                        :href="route('events.index')"
+                        :href="route('events.index', { event: event.id })"
                         class="recent-event"
                         ><span class="event-date">{{ date(event) }}</span
                         ><span class="event-details"

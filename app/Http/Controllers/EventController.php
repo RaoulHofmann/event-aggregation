@@ -30,14 +30,40 @@ class EventController extends Controller
 
     public function index(Request $request)
     {
-        $filters = $request->validate(['search' => ['nullable', 'string', 'max:255'], 'source' => ['nullable', 'in:'.implode(',', InboundSources::EVENT_SOURCES)], 'template' => ['nullable', 'integer'], 'status' => ['nullable', 'in:draft,published,cancelled'], 'undated' => ['nullable', 'boolean']]);
+        $filters = $request->validate(['search' => ['nullable', 'string', 'max:255'], 'source' => ['nullable', 'in:'.implode(',', InboundSources::EVENT_SOURCES)], 'template' => ['nullable', 'integer'], 'status' => ['nullable', 'in:draft,published,cancelled'], 'undated' => ['nullable', 'boolean'], 'event' => ['nullable', 'integer', 'min:1']]);
         $query = Event::latest()->orderByDesc('id')->when($filters['search'] ?? null, fn ($q, $v) => $q->where('title', 'ilike', '%'.$v.'%'))
             ->when($filters['source'] ?? null, fn ($q, $v) => $q->where('source', $v))
             ->when($filters['status'] ?? null, fn ($q, $v) => $q->where('status', $v))
             ->when($filters['template'] ?? null, fn ($q, $v) => $q->where('template_id', $v))
             ->when($request->boolean('undated'), fn ($q) => $q->whereNull('starts_at'));
 
-        return Inertia::render('Events/Index', ['events' => $query->paginate(50)->withQueryString(), 'eventTemplates' => EventTemplate::orderBy('name')->get(), 'fieldTemplates' => FieldTemplate::orderBy('label')->get(), 'openCreate' => $request->boolean('create'), 'filters' => $filters, 'undatedCount' => Event::whereNull('starts_at')->count(), 'bulkLimit' => self::BULK_LIMIT]);
+        return Inertia::render('Events/Index', ['events' => $query->paginate(50)->withQueryString(), 'eventTemplates' => EventTemplate::orderBy('name')->get(), 'fieldTemplates' => FieldTemplate::orderBy('label')->get(), 'openCreate' => $request->boolean('create'), 'filters' => $filters, 'undatedCount' => Event::whereNull('starts_at')->count(), 'bulkLimit' => self::BULK_LIMIT, 'focusEvent' => $this->focusEvent($filters['event'] ?? null, $request->user()->currentTeam?->id)]);
+    }
+
+    // The dashboard links to /events?event={id}; return that event in the same shape as a calendar occurrence.
+    private function focusEvent(?int $id, ?int $workspace): ?array
+    {
+        $event = $id ? Event::find($id) : null;
+        if (! $event) {
+            return null;
+        }
+        if ($event->starts_at) {
+            $from = CarbonImmutable::instance($event->starts_at)->utc();
+            $first = app(EventOccurrences::class)->forEvent($event, $from, $from->addSecond(), true, $workspace)[0] ?? null;
+            if ($first) {
+                return $first;
+            }
+        }
+
+        return [
+            'id' => (string) $event->id, 'event_id' => $event->id, 'occurrence_date' => null,
+            'title' => $event->title ?: ($event->event_data['title'] ?? $event->event_data['name'] ?? 'Untitled event'),
+            'starts_at' => $event->starts_at?->toIso8601String(), 'ends_at' => $event->ends_at?->toIso8601String(),
+            'start_date' => null, 'end_date' => null, 'timezone' => $event->timezone ?: 'UTC', 'all_day' => (bool) $event->all_day,
+            'source' => $event->source, 'status' => $event->status, 'template_id' => $event->template_id, 'recurring' => (bool) $event->recurrence,
+            'image_url' => $event->publishedCoverUrl($workspace), 'custom_fields' => $event->event_data, 'location' => $event->location,
+            'description' => $event->description, 'source_url' => $event->source_url,
+        ];
     }
 
     public function occurrences(Request $request, EventOccurrences $occurrences)
