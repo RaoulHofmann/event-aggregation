@@ -34,6 +34,7 @@ class CalendarWidgetController extends Controller
             'sources' => InboundSources::EVENT_SOURCES,
             'appearance' => $widget?->appearanceSettings() ?? CalendarWidget::APPEARANCE,
             'themes' => CalendarWidget::THEMES,
+            'layouts' => CalendarWidget::LAYOUTS,
         ]);
     }
 
@@ -83,16 +84,24 @@ class CalendarWidgetController extends Controller
             $appearance = $calendar->appearanceSettings();
 
             $from = Date::now('UTC');
+            $month = $appearance['layout'] === 'month' ? $this->requestedMonth($request) : null;
             try {
-                $events = $occurrences->window($from, $from->addDays(60), [
-                    'status' => 'published', 'source' => $calendar->source, 'template' => $calendar->template_id,
-                ], $workspace->id);
+                $events = $occurrences->window(
+                    $month ? $month->subHours(14) : $from,
+                    $month ? $month->addMonth()->addHours(14) : $from->addDays(60),
+                    ['status' => 'published', 'source' => $calendar->source, 'template' => $calendar->template_id],
+                    $workspace->id,
+                );
             } catch (HttpExceptionInterface $error) {
                 if ($error->getStatusCode() !== 422) {
                     throw $error;
                 }
 
                 return $this->agenda($request, $calendar->title, [], $appearance, 'The calendar is temporarily unavailable.', 503);
+            }
+
+            if ($month) {
+                return $this->agenda($request, $calendar->title, $events, $appearance, month: $month);
             }
 
             return $this->agenda($request, $calendar->title, array_slice($events, 0, 12), $appearance);
@@ -114,9 +123,11 @@ class CalendarWidgetController extends Controller
                 default => null,
             },
             'show_description' => true,
+            'layout' => ($request->query()['layout'] ?? null) === 'month' ? 'month' : 'agenda',
         ] + CalendarWidget::APPEARANCE;
+        $query = array_filter(['theme' => $theme === 'paper' ? null : $theme, 'layout' => $appearance['layout'] === 'month' ? 'month' : null]);
 
-        return $this->agenda($request, 'Upcoming events', $this->exampleEvents(), $appearance, example: true, query: $theme === 'paper' ? [] : ['theme' => $theme]);
+        return $this->exampleAgenda($request, $appearance['layout'] === 'month' ? 'Events calendar' : 'Upcoming events', $appearance, $query);
     }
 
     public function preview(Request $request)
@@ -125,13 +136,41 @@ class CalendarWidgetController extends Controller
         $settings = $request->validate(['title' => ['nullable', 'string', 'max:100'], ...$this->appearanceRules()]);
         $appearance = $this->normaliseAppearance($settings['appearance'] ?? []);
 
-        return $this->agenda($request, $settings['title'] ?? 'Upcoming events', $this->exampleEvents(), $appearance, example: true, query: $settings, private: true);
+        return $this->exampleAgenda($request, $settings['title'] ?? 'Upcoming events', $appearance, $settings, private: true);
+    }
+
+    private function exampleAgenda(Request $request, string $title, array $appearance, array $query, bool $private = false)
+    {
+        $events = $this->exampleEvents();
+        $month = null;
+        if ($appearance['layout'] === 'month') {
+            $first = Date::parse($events[0]['starts_at'])->setTimezone($events[0]['timezone']);
+            $month = $this->requestedMonth($request, Date::createFromFormat('!Y-m', $first->format('Y-m'), 'UTC'));
+        }
+
+        return $this->agenda($request, $title, $events, $appearance, example: true, query: $query, private: $private, month: $month);
+    }
+
+    /**
+     * The first day of the month a visitor asked for, kept between this month and MONTHS_AHEAD months ahead.
+     */
+    private function requestedMonth(Request $request, ?Date $default = null): Date
+    {
+        $current = Date::now('UTC')->startOfMonth();
+        $requested = $request->query()['month'] ?? null;
+        $month = is_string($requested) && preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $requested)
+            ? Date::createFromFormat('!Y-m', $requested, 'UTC')
+            : ($default ?? $current);
+        $last = $current->addMonthsNoOverflow(CalendarWidget::MONTHS_AHEAD);
+
+        return $month->lessThan($current) ? $current : ($month->greaterThan($last) ? $last : $month);
     }
 
     private function appearanceRules(): array
     {
         return [
-            'appearance' => ['sometimes', 'required', 'array:theme,brand,compact,show_description,show_credit'],
+            'appearance' => ['sometimes', 'required', 'array:layout,theme,brand,compact,show_description,show_credit'],
+            'appearance.layout' => ['sometimes', Rule::in(array_keys(CalendarWidget::LAYOUTS))],
             'appearance.theme' => ['required_with:appearance', Rule::in(array_keys(CalendarWidget::THEMES))],
             'appearance.brand' => ['nullable', 'string', 'max:70'],
             'appearance.compact' => ['required_with:appearance', 'boolean'],
@@ -171,9 +210,14 @@ class CalendarWidgetController extends Controller
         return $workspace;
     }
 
-    private function agenda(Request $request, string $title, array $events, array $appearance, ?string $message = null, int $status = 200, bool $example = false, array $query = [], bool $private = false)
+    private function agenda(Request $request, string $title, array $events, array $appearance, ?string $message = null, int $status = 200, bool $example = false, array $query = [], bool $private = false, ?Date $month = null)
     {
         $selected = $request->query()['event'] ?? null;
+        $pageQuery = $query;
+        if ($month) {
+            $events = array_values(array_filter($events, fn (array $event) => Date::parse($event['starts_at'])->setTimezone($event['timezone'])->format('Y-m') === $month->format('Y-m')));
+            $query += ['month' => $month->format('Y-m')];
+        }
         $path = $request->getBaseUrl().$request->getPathInfo();
         $link = fn (array $parameters) => $path.($parameters ? '?'.http_build_query($parameters, encoding_type: PHP_QUERY_RFC3986) : '');
         $back = $link($query);
@@ -190,14 +234,17 @@ class CalendarWidgetController extends Controller
                 'date' => $start->format('l j F Y'),
                 'starts' => $start->toIso8601String(),
                 'time' => $event['all_day'] ? 'All day' : $start->format('g:ia T'),
+                'local_date' => $start->format('Y-m-d'),
+                'short_time' => $event['all_day'] ? 'All day' : $start->format($start->minute ? 'g:ia' : 'ga'),
             ];
         }, $events);
+        $calendar = $month ? $this->monthGrid($month, $items, $events[0]['timezone'] ?? 'UTC', $link, $pageQuery) : null;
         $detail = null;
         if ($selected !== null && $status === 200) {
             $index = array_search($selected, array_column($events, 'id'), true);
             if ($index === false) {
                 return $this->agendaResponse(compact('title', 'appearance', 'example', 'back') + [
-                    'items' => [], 'detail' => null, 'message' => 'This event is no longer listed.', 'showBack' => true,
+                    'items' => [], 'detail' => null, 'calendar' => null, 'message' => 'This event is no longer listed.', 'showBack' => true,
                 ], 404, $private);
             }
             $event = $events[$index];
@@ -207,7 +254,45 @@ class CalendarWidgetController extends Controller
             $this->setDetailTime($detail, $event);
         }
 
-        return $this->agendaResponse(compact('title', 'items', 'message', 'example', 'appearance', 'detail', 'back') + ['showBack' => $selected !== null], $status, $private);
+        return $this->agendaResponse(compact('title', 'items', 'message', 'example', 'appearance', 'detail', 'back', 'calendar') + ['showBack' => $selected !== null], $status, $private);
+    }
+
+    /**
+     * Weeks (Monday first) covering the month, with each day's events.
+     */
+    private function monthGrid(Date $month, array $items, string $timezone, \Closure $link, array $query): array
+    {
+        $byDay = [];
+        foreach ($items as $item) {
+            $byDay[$item['local_date']][] = $item;
+        }
+        $today = Date::now($timezone)->format('Y-m-d');
+        $current = Date::now('UTC')->startOfMonth();
+        $previous = $month->subMonthNoOverflow();
+        $next = $month->addMonthNoOverflow();
+        $weeks = [];
+        $index = 0;
+        for ($day = $month->startOfWeek(Date::MONDAY); $day->lessThanOrEqualTo($month->endOfMonth()->endOfWeek(Date::SUNDAY)); $day = $day->addDay()) {
+            $date = $day->format('Y-m-d');
+            $weeks[intdiv($index++, 7)][] = [
+                'date' => $date,
+                'day' => $day->format('j'),
+                'label' => $day->format('l j F'),
+                'outside' => $day->month !== $month->month,
+                'today' => $date === $today,
+                'items' => $day->month === $month->month ? $byDay[$date] ?? [] : [],
+            ];
+        }
+
+        return [
+            'label' => $month->format('F Y'),
+            'previous' => $previous->lessThan($current) ? null : $link(['month' => $previous->format('Y-m')] + $query),
+            'next' => $next->greaterThan($current->addMonthsNoOverflow(CalendarWidget::MONTHS_AHEAD)) ? null : $link(['month' => $next->format('Y-m')] + $query),
+            'previousLabel' => $previous->format('F Y'),
+            'nextLabel' => $next->format('F Y'),
+            'weeks' => $weeks,
+            'empty' => $items === [],
+        ];
     }
 
     private function setDetailTime(array &$detail, array $event): void

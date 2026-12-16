@@ -10,6 +10,7 @@ const props = defineProps({
     sources: Array,
     appearance: Object,
     themes: Object,
+    layouts: Object,
 });
 const sourceNames = {
     eventnest: "EventJunction",
@@ -30,10 +31,12 @@ const form = useForm({
 const disableForm = useForm({});
 const copied = ref(false);
 const embedCode = ref(null);
+const isMonth = computed(() => form.appearance.layout === "month");
 const snippet = computed(() => props.embedUrl
-    ? `<iframe src="${props.embedUrl}" title="Upcoming events" loading="lazy" width="100%" height="420" style="border:0"></iframe>`
+    ? `<iframe src="${props.embedUrl}" title="${isMonth.value ? "Events calendar" : "Upcoming events"}" loading="lazy" width="100%" height="${isMonth.value ? 720 : 420}" style="border:0"></iframe>`
     : "");
 const previewEvent = ref(null);
+const previewMonth = ref(null);
 const previewVersion = ref(0);
 const previewUrl = computed(() => route("events.widget.preview", {
     title: form.title,
@@ -44,6 +47,7 @@ const previewUrl = computed(() => route("events.widget.preview", {
         show_credit: Number(form.appearance.show_credit),
     },
     event: previewEvent.value || undefined,
+    month: (isMonth.value && previewMonth.value) || undefined,
 }, false));
 const preview = ref(previewUrl.value);
 let previewTimer;
@@ -56,6 +60,7 @@ onBeforeUnmount(() => clearTimeout(previewTimer));
 function showPreview(event = null) {
     clearTimeout(previewTimer);
     previewEvent.value = event;
+    previewMonth.value = null;
     preview.value = previewUrl.value;
     previewVersion.value++;
 }
@@ -63,6 +68,7 @@ function showPreview(event = null) {
 function syncPreviewView({ target }) {
     const url = new URL(target.contentWindow.location.href);
     previewEvent.value = url.searchParams.get("event");
+    previewMonth.value = url.searchParams.get("month");
 }
 
 watch(snippet, () => copied.value = false);
@@ -87,7 +93,7 @@ function disableWidget() {
 <template>
     <AppLayout title="Website widget">
         <h1 class="mb-2 text-3xl font-semibold">Website widget</h1>
-        <p class="mb-6 max-w-2xl text-sm text-slate-600">Show up to 12 published occurrences from the next 60 days. Anyone with the embed link can see their titles, times, locations and cover images.</p>
+        <p class="mb-6 max-w-2xl text-sm text-slate-600">Show published events on your website as an upcoming list (up to 12 occurrences from the next 60 days) or a month calendar visitors can browse up to a year ahead. Anyone with the embed link can see their titles, times, locations and cover images.</p>
 
         <div class="grid items-start gap-6 xl:grid-cols-2">
             <div class="space-y-6">
@@ -112,6 +118,18 @@ function disableWidget() {
                             <option v-for="template in templates" :key="template.id" :value="template.id">{{ template.name }}</option>
                         </select>
                     </div>
+                    <fieldset>
+                        <legend class="workspace-label">Layout</legend>
+                        <div class="mt-1 grid gap-2 sm:grid-cols-2">
+                            <label v-for="(label, key) in layouts" :key="key" class="flex cursor-pointer items-start gap-3 rounded-lg border p-3 text-sm has-[:checked]:border-emerald-700 has-[:checked]:bg-emerald-50">
+                                <input v-model="form.appearance.layout" type="radio" name="widget-layout" :value="key" class="mt-0.5" />
+                                <span>
+                                    <span class="block font-semibold">{{ label }}</span>
+                                    <span class="block text-xs text-slate-600">{{ key === "month" ? "A month grid with previous and next month controls." : "The next 12 events as a list." }}</span>
+                                </span>
+                            </label>
+                        </div>
+                    </fieldset>
                     <fieldset class="space-y-4 rounded-lg border border-slate-200 p-4">
                         <legend class="px-1 text-sm font-semibold">Appearance and branding</legend>
                         <div class="grid gap-4 sm:grid-cols-2">
@@ -161,11 +179,11 @@ function disableWidget() {
                     </div>
                     <p class="text-sm text-slate-600">Try your changes with sample events. Save to update your embed.</p>
                     <div class="flex flex-wrap gap-2" role="group" aria-label="Widget preview view">
-                        <button type="button" class="workspace-secondary aria-pressed:border-emerald-700 aria-pressed:bg-emerald-50" :aria-pressed="!previewEvent" @click="showPreview()">Agenda</button>
+                        <button type="button" class="workspace-secondary aria-pressed:border-emerald-700 aria-pressed:bg-emerald-50" :aria-pressed="!previewEvent" @click="showPreview()">{{ isMonth ? "Calendar" : "Agenda" }}</button>
                         <button type="button" class="workspace-secondary aria-pressed:border-emerald-700 aria-pressed:bg-emerald-50" :aria-pressed="!!previewEvent" @click="showPreview('garden-workshop')">Event detail</button>
                     </div>
                 </div>
-                <iframe :key="previewVersion" :src="preview" title="Upcoming events widget preview" class="block h-[460px] w-full border-0" @load="syncPreviewView"></iframe>
+                <iframe :key="previewVersion" :src="preview" title="Upcoming events widget preview" class="block w-full border-0" :class="isMonth ? 'h-[640px]' : 'h-[460px]'" @load="syncPreviewView"></iframe>
             </section>
         </div>
     </AppLayout>

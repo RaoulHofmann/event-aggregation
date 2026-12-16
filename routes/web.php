@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\ApiDocsController;
 use App\Http\Controllers\ApiTokenController;
 use App\Http\Controllers\CalendarWidgetController;
 use App\Http\Controllers\DashboardController;
@@ -83,6 +84,7 @@ Route::prefix('admin')->name('admin.')->middleware(['auth', RequirePlatformAdmin
 
 Route::middleware(['auth:sanctum', config('jetstream.auth_session'), 'verified', SetPostgresSchema::class])->group(function () {
     Route::get('/dashboard', DashboardController::class)->name('dashboard');
+    Route::get('/developers/api', ApiDocsController::class)->name('developers.api');
     Route::prefix('/assets')->name('assets.')->middleware('auth:web')->group(function () {
         Route::get('/', [WorkspaceImageController::class, 'index'])->name('index');
         Route::get('/images', [WorkspaceImageController::class, 'list'])->name('images.list');

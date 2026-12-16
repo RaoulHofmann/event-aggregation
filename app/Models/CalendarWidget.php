@@ -14,7 +14,16 @@ class CalendarWidget extends Model
         'ink' => 'Midnight',
     ];
 
+    public const LAYOUTS = [
+        'agenda' => 'Upcoming list',
+        'month' => 'Month calendar',
+    ];
+
+    /** How many months ahead a month calendar can be browsed. */
+    public const MONTHS_AHEAD = 11;
+
     public const APPEARANCE = [
+        'layout' => 'agenda',
         'theme' => 'paper',
         'brand' => null,
         'compact' => false,
@@ -31,7 +40,12 @@ class CalendarWidget extends Model
 
     public function appearanceSettings(): array
     {
-        return ($this->appearance ?? []) + self::APPEARANCE;
+        $appearance = ($this->appearance ?? []) + self::APPEARANCE;
+        if (! isset(self::LAYOUTS[$appearance['layout']])) {
+            $appearance['layout'] = 'agenda';
+        }
+
+        return $appearance;
     }
 
     public function workspace(): BelongsTo

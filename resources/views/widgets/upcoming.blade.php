@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{{ $detail ? $detail['title'].' · '.$title : $title }}</title>
-    <link rel="stylesheet" href="/embed-agenda.css?v=2">
+    <link rel="stylesheet" href="/embed-agenda.css?v=3">
 </head>
 <body>
     <main class="agenda{{ $appearance['compact'] ? ' compact' : '' }}{{ $example ? ' example' : '' }}">
@@ -37,6 +37,34 @@
                     </div>
                 @endif
             </article>
+        @elseif ($calendar)
+            <section class="month" aria-labelledby="month-label">
+                <nav class="month-nav" aria-label="Choose month">
+                    @if ($calendar['previous'])<a href="{{ $calendar['previous'] }}" rel="prev" aria-label="Previous month, {{ $calendar['previousLabel'] }}"><span aria-hidden="true">‹</span></a>@else<span class="disabled" aria-hidden="true">‹</span>@endif
+                    <h2 id="month-label">{{ $calendar['label'] }}</h2>
+                    @if ($calendar['next'])<a href="{{ $calendar['next'] }}" rel="next" aria-label="Next month, {{ $calendar['nextLabel'] }}"><span aria-hidden="true">›</span></a>@else<span class="disabled" aria-hidden="true">›</span>@endif
+                </nav>
+                <div class="weekdays" aria-hidden="true">
+                    @foreach (['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as $weekday)<span>{{ $weekday }}</span>@endforeach
+                </div>
+                <ol class="month-grid">
+                    @foreach ($calendar['weeks'] as $week)
+                        @foreach ($week as $day)
+                            <li class="day{{ $day['outside'] ? ' outside' : '' }}{{ $day['today'] ? ' today' : '' }}{{ $day['items'] ? ' busy' : '' }}"@if ($day['outside']) aria-hidden="true"@endif>
+                                <time class="day-number" datetime="{{ $day['date'] }}"><span class="day-label">{{ $day['label'] }}</span><span class="day-short" aria-hidden="true">{{ $day['day'] }}</span></time>
+                                @if ($day['items'])
+                                    <ul>
+                                        @foreach ($day['items'] as $item)
+                                            <li><a href="{{ $item['url'] }}"><span class="chip-time">{{ $item['short_time'] }}</span> {{ $item['title'] }}</a></li>
+                                        @endforeach
+                                    </ul>
+                                @endif
+                            </li>
+                        @endforeach
+                    @endforeach
+                </ol>
+                @if ($calendar['empty'])<p class="empty">No events in {{ $calendar['label'] }}.</p>@endif
+            </section>
         @elseif ($items)
             <ol>
                 @foreach ($items as $item)
