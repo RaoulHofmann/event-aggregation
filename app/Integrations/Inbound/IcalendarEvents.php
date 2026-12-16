@@ -12,6 +12,8 @@ use Throwable;
 
 class IcalendarEvents
 {
+    private ?string $calendarName = null;
+
     public function read(string $data, string $timezone): array
     {
         $fallback = new DateTimeZone($timezone);
@@ -23,6 +25,7 @@ class IcalendarEvents
             if ($calendar->name !== 'VCALENDAR') {
                 throw new ImportException('The address did not return an iCalendar feed.');
             }
+            $this->calendarName = isset($calendar->{'X-WR-CALNAME'}) ? (string) $calendar->{'X-WR-CALNAME'} : null;
             $events = $calendar->select('VEVENT');
             if (count($events) > 2000) {
                 throw new ImportException('This feed exceeds the current calendar import limit.');
@@ -130,6 +133,7 @@ class IcalendarEvents
             'ends_at' => $allDay ? $end->format('Y-m-d') : $end,
             'timezone' => $zone,
             'all_day' => $allDay,
-        ]);
+            'url' => isset($event->URL) ? (string) $event->URL : null,
+        ], array_filter(['calendar' => $this->calendarName]));
     }
 }

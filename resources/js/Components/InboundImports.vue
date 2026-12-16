@@ -50,6 +50,10 @@ const sourceFields = computed(() => props.starterTemplates[provider.value] ?? {}
 const canCreateTemplate = computed(() => Object.keys(sourceFields.value).length > 0
     && !props.eventTemplates.some((template) => template.id === editing.value?.settings?.starter_template_id));
 const action = useForm({});
+const starterTemplateId = (existing) => {
+    const id = existing?.settings?.starter_template_id;
+    return props.eventTemplates.some((template) => template.id === id) ? id : "";
+};
 
 async function open(key, existing = null) {
     form.reset();
@@ -62,7 +66,7 @@ async function open(key, existing = null) {
         form.name = existing.name;
         form.timezone = existing.settings?.timezone || localTimezone;
         form.organization_id = existing.settings?.organization_id || "";
-        form.template_id = existing.template_id || "";
+        form.template_id = existing.template_id || starterTemplateId(existing);
         form.field_mapping = { ...(existing.field_mapping || {}) };
     } else if (key !== "csv") {
         form.name = providers[key].label;
@@ -175,6 +179,7 @@ function disconnect(connection) {
                     :field-templates="fieldTemplates"
                     :source-fields="sourceFields"
                     :can-create-template="canCreateTemplate"
+                    :require-template="provider !== 'csv'"
                 />
 
                 <p v-for="(message, key) in form.errors" :key="key" role="alert" class="text-sm text-red-700">{{ message }}</p>

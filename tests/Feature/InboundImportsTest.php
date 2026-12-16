@@ -382,29 +382,53 @@ class InboundImportsTest extends TestCase
         Http::assertNotSent(fn ($request) => $request->method() !== 'GET');
     }
 
-    public function test_wordpress_starter_template_is_explicit_and_maps_only_wordpress_fields(): void
+    public function test_scheduled_sources_get_a_starter_template_by_default_and_map_only_their_fields(): void
     {
         [$user, $team] = $this->workspace();
         Queue::fake();
         $form = ['name' => 'Community listings', 'timezone' => 'UTC', 'feed_url' => 'https://wordpress.example.test'];
-        $this->actingAs($user)->postJson('/integrations/imports/ics', $form + ['create_template' => true])
-            ->assertUnprocessable()->assertJsonValidationErrors('create_template');
-        $this->post('/integrations/imports/wordpress', $form)->assertRedirect()->assertSessionHasNoErrors();
+        $this->actingAs($user)->post('/integrations/imports/wordpress', $form)->assertRedirect()->assertSessionHasNoErrors();
         $this->setSchema($team->schema_name);
         $connection = ProviderConnection::firstOrFail();
-        $this->assertNull($connection->template_id);
-        $this->assertSame(0, EventTemplate::count());
-        DB::select("SELECT set_config('search_path', 'public', false)");
-        $this->put('/integrations/imports/'.$connection->id, $form + ['create_template' => true])
-            ->assertRedirect()->assertSessionHasNoErrors();
-        $this->setSchema($team->schema_name);
-        $connection->refresh();
+        $template = EventTemplate::findOrFail($connection->template_id);
+        $this->assertSame('eventnest', $template->source);
+        $this->assertSame('WordPress · Community listings', $template->name);
+        $this->assertSame($template->id, $connection->settings['starter_template_id']);
         $this->assertEqualsCanonicalizing(['source_url', 'organiser', 'categories'], array_values($connection->field_mapping));
         $this->assertSame(3, FieldTemplate::count());
         $mapping = array_flip($connection->field_mapping);
         DB::select("SELECT set_config('search_path', 'public', false)");
+        // Saving again reuses the starter template instead of creating another.
+        $this->put('/integrations/imports/'.$connection->id, $form + ['create_template' => true])
+            ->assertRedirect()->assertSessionHasNoErrors();
+        $this->put('/integrations/imports/'.$connection->id, $form)->assertRedirect()->assertSessionHasNoErrors();
+        $this->setSchema($team->schema_name);
+        $this->assertSame(1, EventTemplate::count());
+        $this->assertSame($template->id, $connection->fresh()->template_id);
+        DB::select("SELECT set_config('search_path', 'public', false)");
         $this->putJson('/integrations/imports/'.$connection->id, $form + [
             'template_id' => $connection->template_id, 'field_mapping' => [$mapping['organiser'] => 'capacity'],
         ])->assertUnprocessable()->assertJsonValidationErrors('field_mapping.'.$mapping['organiser']);
+    }
+
+    public function test_calendar_feed_without_a_template_backfills_one_on_sync(): void
+    {
+        [$user, $team] = $this->workspace();
+        $this->setSchema($team->schema_name);
+        $connection = ProviderConnection::create([
+            'provider' => 'ics', 'name' => 'Club calendar', 'credentials' => ['feed_url' => 'https://calendar.example.test/club.ics'],
+            'settings' => ['revision' => 'fixture', 'timezone' => 'Australia/Perth'], 'status' => 'queued',
+        ]);
+        $this->assertNull($connection->template_id);
+        $ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nX-WR-CALNAME:Club events\r\nBEGIN:VEVENT\r\nUID:club-1\r\nDTSTART:".now()->addWeek()->format('Ymd\\THis\\Z')."\r\nDTEND:".now()->addWeek()->addHour()->format('Ymd\\THis\\Z')."\r\nSUMMARY:Club night\r\nURL:https://club.example.test/night\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        $written = app(ImportWriter::class)->write($connection, (new \App\Integrations\Inbound\IcalendarEvents)->read($ics, 'Australia/Perth'));
+        $this->assertSame(1, $written);
+        $connection->refresh();
+        $template = EventTemplate::findOrFail($connection->template_id);
+        $this->assertSame('Calendar feed · Club calendar', $template->name);
+        $mapping = array_flip($connection->field_mapping);
+        $event = Event::firstOrFail();
+        $this->assertSame($template->id, $event->template_id);
+        $this->assertEquals([$mapping['source_url'] => 'https://club.example.test/night', $mapping['calendar'] => 'Club events'], $event->event_data);
     }
 }

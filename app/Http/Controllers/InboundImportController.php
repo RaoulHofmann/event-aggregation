@@ -90,27 +90,21 @@ class InboundImportController extends Controller
             if (isset($previous['identity']) && $previous['identity'] !== $identity) {
                 throw ValidationException::withMessages([$key => 'Add a new connection when changing the source. This keeps existing imports linked to the right events.']);
             }
-            $templateId = $data['template_id'] ?? null;
-            $mapping = $data['field_mapping'] ?? [];
-            $starterId = $previous['starter_template_id'] ?? null;
-            $starterMapping = $previous['starter_template_mapping'] ?? [];
-            if ($data['create_template'] ?? false) {
-                if (! $starterId || ! EventTemplate::whereKey($starterId)->exists()) {
-                    [$starterId, $starterMapping] = app(SourceTemplates::class)->create($provider, $data['name']);
-                }
-                $templateId = $starterId;
-                $mapping = $active->template_id === $starterId ? ($active->field_mapping ?? []) : $starterMapping;
+            $active->fill(['provider' => $provider, 'settings' => $previous]);
+            if (empty($data['template_id'])) {
+                // Every scheduled source imports into a template; reuse the source's starter template once it exists.
+                app(SourceTemplates::class)->assign($active, $data['name']);
+            } else {
+                $active->fill(['template_id' => $data['template_id'], 'field_mapping' => $data['field_mapping'] ?? []]);
             }
+            $starter = array_intersect_key($active->settings ?? [], array_flip(['starter_template_id', 'starter_template_mapping']));
             $active->fill([
                 'name' => $data['name'],
                 'credentials' => [$key => $secret],
                 'settings' => array_filter([
                     'identity' => $identity, 'revision' => (string) Str::uuid(),
                     'timezone' => $data['timezone'], 'organization_id' => $data['organization_id'] ?? null,
-                    'starter_template_id' => $starterId, 'starter_template_mapping' => $starterMapping,
-                ]),
-                'template_id' => $templateId,
-                'field_mapping' => $mapping,
+                ]) + $starter,
                 'status' => 'queued',
                 'last_error' => null,
             ])->save();

@@ -7,6 +7,8 @@ const props = defineProps({
     sourceFields: { type: Object, default: () => ({}) },
     unavailableSources: { type: Array, default: () => [] },
     canCreateTemplate: Boolean,
+    // Connected sources always import into a template: leaving the choice empty creates the source's starter template.
+    requireTemplate: Boolean,
 });
 const templateId = defineModel("templateId");
 const mapping = defineModel("mapping");
@@ -35,12 +37,12 @@ const fields = computed(() => {
         <label class="block font-medium">
             Event template
             <select v-model="templateId" class="workspace-input mt-1 block w-full" @change="mapping = {}">
-                <option value="">Basic event</option>
-                <option v-if="canCreateTemplate" value="new">Create a template for this source</option>
+                <option v-if="!requireTemplate" value="">Basic event</option>
+                <option v-if="canCreateTemplate" :value="requireTemplate ? '' : 'new'">Create a template for this source</option>
                 <option v-for="template in eventTemplates" :key="template.id" :value="template.id">{{ template.name }}</option>
             </select>
         </label>
-        <p v-if="templateId === 'new'" class="text-sm text-slate-600">
+        <p v-if="templateId === 'new' || (requireTemplate && templateId === '')" class="text-sm text-slate-600">
             Your workspace will get an editable template with {{ starterFieldLabels.join(", ") }}.
             Values are filled in when the source provides them.
         </p>

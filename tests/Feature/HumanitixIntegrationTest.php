@@ -104,13 +104,15 @@ class HumanitixIntegrationTest extends TestCase
         Queue::assertNothingPushed();
     }
 
-    public function test_imported_events_are_read_only_and_hidden_records_stay_hidden(): void
+    public function test_imported_events_use_an_editable_template_and_hidden_records_stay_hidden(): void
     {
         [$user,$team,$c] = $this->connection();
         Http::fake(['api.humanitix.com/*' => Http::response($this->page([$this->remote()]))]);
         (new SyncHumanitixEvents($team->id, $c->id))->handle(app(SyncHumanitix::class));
-        $this->actingAs($user)->put('/events/1', ['template_id' => 1, 'event_data' => ['title' => 'Changed']])->assertForbidden();
-        $this->delete('/events/1')->assertRedirect();
+        $this->setSchema($team->schema_name);
+        $this->assertSame('eventnest', Event::sole()->template->source);
+        DB::select("SELECT set_config('search_path','public',false)");
+        $this->actingAs($user)->delete('/events/1')->assertRedirect();
         (new SyncHumanitixEvents($team->id, $c->id))->handle(app(SyncHumanitix::class));
         $this->setSchema($team->schema_name);
         $this->assertSame(0, Event::count());
@@ -199,6 +201,33 @@ class HumanitixIntegrationTest extends TestCase
         $this->assertSame(0, Event::count());
         Http::assertSentCount(3);
         Http::assertNotSent(fn ($request) => $request->method() !== 'GET');
+    }
+
+    public function test_connecting_without_a_template_creates_and_applies_a_humanitix_template(): void
+    {
+        $user = User::factory()->create();
+        $team = app(ProvisionTeam::class)->create($user, 'Humanitix workspace', true);
+        Queue::fake();
+        $this->actingAs($user)->post('/integrations', ['name' => 'My Humanitix account', 'api_key' => 'test-key'])->assertRedirect()->assertSessionHasNoErrors();
+        $this->setSchema($team->schema_name);
+        $connection = ProviderConnection::sole();
+        $template = EventTemplate::findOrFail($connection->template_id);
+        $this->assertSame('Humanitix events', $template->name);
+        $this->assertSame('eventnest', $template->source);
+        $mapping = array_flip($connection->field_mapping);
+        Http::preventStrayRequests();
+        $remote = $this->remote();
+        $remote['eventLocation']['address'] = '1 Hay St, Perth';
+        Http::fake(['api.humanitix.com/*' => Http::response($this->page([$remote]))]);
+        app(SyncHumanitix::class)->sync($connection);
+        $event = Event::sole();
+        $this->assertSame($template->id, $event->template_id);
+        $this->assertEquals([$mapping['source_url'] => 'https://events.humanitix.com/workshop', $mapping['venue_name'] => 'Perth venue', $mapping['address'] => '1 Hay St, Perth'], $event->event_data);
+        DB::select("SELECT set_config('search_path','public',false)");
+        $this->put('/integrations/'.$connection->id, ['name' => 'My Humanitix account'])->assertRedirect()->assertSessionHasNoErrors();
+        $this->setSchema($team->schema_name);
+        $this->assertSame(1, EventTemplate::count());
+        $this->assertSame($template->id, $connection->fresh()->template_id);
     }
 
     public function test_mapping_rejects_fields_outside_selected_template(): void
