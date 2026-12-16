@@ -4,6 +4,8 @@ import { Link, router, useForm, usePage } from "@inertiajs/vue3";
 import axios from "axios";
 import AppLayout from "@/Layouts/AppLayout.vue";
 import Modal from "@/Components/Modal.vue";
+import ConfirmationModal from "@/Components/ConfirmationModal.vue";
+import { Copy, ExternalLink, MapPin, Pencil, Trash2 } from "lucide-vue-next";
 import Handler from "./Handler.vue";
 import BulkActions from "./BulkActions.vue";
 const props = defineProps({
@@ -14,6 +16,7 @@ const props = defineProps({
     filters: Object,
     undatedCount: Number,
     bulkLimit: Number,
+    focusEvent: Object,
 });
 const page = usePage();
 const bulkSelected = ref(new Set());
@@ -234,7 +237,17 @@ watch([search, source, template, status], () => {
     }, 300);
 });
 watch([anchor, view], load);
-onMounted(load);
+onMounted(() => {
+    if (props.focusEvent) {
+        if (props.focusEvent.starts_at) anchor.value = new Date(props.focusEvent.starts_at);
+        showDetails(props.focusEvent);
+        // Drop ?event= so a refresh after closing the modal does not reopen it.
+        const url = new URL(window.location.href);
+        url.searchParams.delete("event");
+        window.history.replaceState(window.history.state, "", url);
+    }
+    load();
+});
 const open = (event = null, date = "") => {
     selected.value = event;
     initialDate.value = date;
@@ -255,6 +268,7 @@ const time = (e) =>
           });
 const showDetails = (e) => {
     details.value = e;
+    showFullDescription.value = false;
     occurrenceForm.reset();
     occurrenceForm.clearErrors();
     occurrenceForm.occurrence_date = e.occurrence_date;
@@ -287,19 +301,104 @@ const saveOccurrence = (cancelled) => {
         },
     });
 };
-const remove = (event) => {
-    if (
-        window.confirm(
-            event.recurrence
-                ? "Delete this entire series?"
-                : "Remove this event from EventJunction? Imported events remain hidden after future syncs.",
-        )
-    )
-        action.delete(route("events.destroy", event.id), {
-            preserveScroll: true,
-            onSuccess: load,
-        });
+// Imported descriptions (Google Calendar especially) carry boilerplate and long tracking links.
+const BOILERPLATE = [
+    /^To see detailed information for automatically created events like this one/i,
+    /^This event was created from an email that you received in Gmail/i,
+    /^Invitation from Google Calendar/i,
+    /^You are receiving this (courtesy )?email/i,
+    /^Forwarding this invitation could allow any recipient/i,
+    /^Learn more https:\/\/support\.google\.com\/calendar/i,
+];
+const cleanDescription = (text) => {
+    if (!text) return [];
+    let plain = String(text)
+        .replace(/<br\s*\/?>/gi, "\n")
+        .replace(/<\/(p|div|li|h\d)>/gi, "\n\n");
+    if (/<[a-z][\s\S]*>/i.test(plain))
+        plain = new DOMParser().parseFromString(plain, "text/html").body.textContent || "";
+    plain = plain.replace(/-::~[:~]+::~-[\s\S]*?-::~[:~]+::~-/g, "");
+    return plain
+        .split(/\n\s*\n/)
+        .map((p) => p.replace(/[ \t]+\n/g, "\n").trim())
+        .filter((p) => p && !BOILERPLATE.some((r) => r.test(p)));
 };
+const URL_PATTERN = /(https?:\/\/[^\s<>"')\]]+)/g;
+const linkParts = (paragraph) =>
+    paragraph.split(URL_PATTERN).filter(Boolean).map((text) => {
+        if (!/^https?:\/\//.test(text)) return { text };
+        let label = text;
+        try {
+            label = new URL(text).hostname.replace(/^www\./, "");
+        } catch {}
+        return { href: text, text: label };
+    });
+const showFullDescription = ref(false);
+const descriptionParagraphs = computed(() => cleanDescription(details.value?.description));
+const descriptionIsLong = computed(
+    () => descriptionParagraphs.value.length > 2 || descriptionParagraphs.value.join(" ").length > 280,
+);
+const visibleParagraphs = computed(() =>
+    showFullDescription.value || !descriptionIsLong.value
+        ? descriptionParagraphs.value
+        : descriptionParagraphs.value.slice(0, 2),
+);
+const HIDDEN_FIELDS = ["title", "name", "description", "location"];
+const extraFields = computed(() =>
+    Object.entries(details.value?.custom_fields || {}).filter(
+        ([k, v]) => !HIDDEN_FIELDS.includes(k) && v !== null && v !== "" && typeof v !== "object",
+    ),
+);
+const fieldLabel = (k) => props.fieldTemplates.find((f) => f.field_id === k)?.label || k;
+const dateOnly = (ymd) => {
+    const [y, m, d] = ymd.split("-").map(Number);
+    return new Date(Date.UTC(y, m - 1, d));
+};
+const when = (e) => {
+    if (!e.starts_at) return "No date set";
+    if (e.all_day) {
+        const start = dateOnly(e.start_date);
+        const last = new Date(Math.max(start, dateOnly(e.end_date) - 86400000));
+        const fmt = (d, year) =>
+            d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", ...(year ? { year: "numeric" } : {}), timeZone: "UTC" });
+        return last.getTime() === start.getTime()
+            ? `${fmt(start, true)} · All day`
+            : `${fmt(start, start.getUTCFullYear() !== last.getUTCFullYear())} – ${fmt(last, true)} · All day`;
+    }
+    const opts = { timeZone: displayZone.value };
+    const start = new Date(e.starts_at),
+        end = e.ends_at ? new Date(e.ends_at) : null;
+    const day = (d) => d.toLocaleDateString(undefined, { ...opts, weekday: "short", day: "numeric", month: "short", year: "numeric" });
+    const clock = (d) => d.toLocaleTimeString(undefined, { ...opts, hour: "numeric", minute: "2-digit" });
+    if (!end || end <= start) return `${day(start)}, ${clock(start)}`;
+    return day(start) === day(end)
+        ? `${day(start)}, ${clock(start)} – ${clock(end)}`
+        : `${day(start)}, ${clock(start)} – ${day(end)}, ${clock(end)}`;
+};
+const sourceLinkLabel = (e) =>
+    e.source === "google_calendar"
+        ? "Open in Google Calendar"
+        : e.source === "humanitix"
+          ? "Open in Humanitix"
+          : "Open source";
+const pendingDelete = ref(null);
+const remove = (event) => {
+    pendingDelete.value = {
+        id: event.event_id ?? event.id,
+        title: event.title || event.event_data?.title || event.event_data?.name || "this event",
+        recurring: !!(event.recurring || event.recurrence),
+        imported: event.source && event.source !== "eventnest",
+    };
+};
+const confirmRemove = () =>
+    action.delete(route("events.destroy", pendingDelete.value.id), {
+        preserveScroll: true,
+        onSuccess: () => {
+            pendingDelete.value = null;
+            details.value = null;
+            load();
+        },
+    });
 </script>
 <template>
     <AppLayout title="Events" wide>
@@ -696,9 +795,21 @@ const remove = (event) => {
         /></Modal>
         <Modal :show="!!details" max-width="2xl" @close="details = null"
             ><div v-if="details" class="space-y-5 bg-white p-6">
-                <div class="flex justify-between gap-3">
-                    <h2 class="text-xl font-semibold">{{ details.title }}</h2>
+                <div class="flex items-start justify-between gap-4">
+                    <div class="min-w-0">
+                        <h2 class="text-xl font-semibold [overflow-wrap:anywhere]">{{ details.title }}</h2>
+                        <p class="mt-1 text-sm text-slate-700">{{ when(details) }}</p>
+                        <p class="mt-1 text-xs text-slate-500">
+                            {{ sourceName(details.source) }} ·
+                            <span class="capitalize">{{ details.status }}</span
+                            ><template v-if="details.recurring"> · Repeats</template
+                            ><template v-if="!details.all_day && details.starts_at && details.timezone !== displayZone">
+                                · {{ details.timezone }}</template
+                            >
+                        </p>
+                    </div>
                     <button
+                        class="shrink-0 text-sm text-slate-500 hover:text-slate-800"
                         aria-label="Close event details"
                         @click="details = null"
                     >
@@ -711,57 +822,65 @@ const remove = (event) => {
                     alt=""
                     class="max-h-64 w-full rounded-lg bg-slate-50 object-contain"
                 />
-                <p>
-                    {{
-                        details.all_day
-                            ? `${details.start_date} → ${details.end_date} (exclusive), all day`
-                            : new Date(details.starts_at).toLocaleString()
-                    }}<span class="block text-xs text-slate-500"
-                        >Event timezone: {{ details.timezone }} ·
-                        {{ details.status }} · {{ sourceName(details.source) }}</span
+                <p v-if="details.location" class="flex items-start gap-2 text-sm">
+                    <MapPin class="mt-0.5 size-4 shrink-0 text-slate-400" />{{ details.location }}
+                </p>
+                <div v-if="descriptionParagraphs.length" class="space-y-2 text-sm text-slate-600">
+                    <p
+                        v-for="(paragraph, i) in visibleParagraphs"
+                        :key="i"
+                        class="whitespace-pre-line [overflow-wrap:anywhere]"
+                        :class="!showFullDescription && descriptionIsLong ? 'line-clamp-3' : ''"
                     >
-                </p>
-                <p v-if="details.location">{{ details.location }}</p>
-                <p class="whitespace-pre-wrap text-sm text-slate-600">
-                    {{ details.description }}
-                </p>
-                <button class="workspace-primary" @click="editSeries(false)">
-                    {{
-                        details.recurring ? "Edit entire series" : "Edit event"
-                    }}</button
-                ><button
-                    class="workspace-secondary ml-2"
-                    @click="editSeries(true)"
-                >
-                    Duplicate
-                    {{ details.recurring ? "series" : "event" }}</button
-                ><a
-                    v-if="details.source_url"
-                    class="workspace-primary"
-                    :href="details.source_url"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    >{{
-                        details.source === "google_calendar"
-                            ? "View on Google Calendar"
-                            : details.source === "humanitix"
-                              ? "View on Humanitix"
-                              : "View source event"
-                    }}</a
-                >
-                <dl class="grid gap-3 text-sm">
-                    <div v-for="(value, k) in details.custom_fields" :key="k">
-                        <dt class="font-medium">
-                            {{
-                                fieldTemplates.find((f) => f.field_id === k)
-                                    ?.label || k
-                            }}
-                        </dt>
-                        <dd class="whitespace-pre-wrap text-slate-600">
-                            {{ value }}
-                        </dd>
-                    </div>
-                </dl>
+                        <template v-for="(part, j) in linkParts(paragraph)" :key="j"
+                            ><a
+                                v-if="part.href"
+                                :href="part.href"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                class="underline underline-offset-2"
+                                >{{ part.text }}</a
+                            ><template v-else>{{ part.text }}</template></template
+                        >
+                    </p>
+                    <button
+                        v-if="descriptionIsLong"
+                        class="text-xs font-medium text-slate-700 underline underline-offset-2"
+                        @click="showFullDescription = !showFullDescription"
+                    >
+                        {{ showFullDescription ? "Show less" : "Show more" }}
+                    </button>
+                </div>
+                <details v-if="extraFields.length" class="text-sm">
+                    <summary class="cursor-pointer text-slate-600">
+                        {{ extraFields.length }} more field{{ extraFields.length === 1 ? "" : "s" }}
+                    </summary>
+                    <dl class="mt-3 grid gap-3">
+                        <div v-for="[k, value] in extraFields" :key="k">
+                            <dt class="font-medium">{{ fieldLabel(k) }}</dt>
+                            <dd class="whitespace-pre-wrap text-slate-600 [overflow-wrap:anywhere]">{{ value }}</dd>
+                        </div>
+                    </dl>
+                </details>
+                <div class="flex flex-wrap items-center gap-2 border-t pt-4">
+                    <button class="workspace-primary" @click="editSeries(false)">
+                        <Pencil class="size-4" />{{ details.recurring ? "Edit series" : "Edit" }}</button
+                    ><button class="workspace-secondary" @click="editSeries(true)">
+                        <Copy class="size-4" />Duplicate</button
+                    ><a
+                        v-if="details.source_url"
+                        class="workspace-secondary"
+                        :href="details.source_url"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        ><ExternalLink class="size-4" />{{ sourceLinkLabel(details) }}</a
+                    ><button
+                        class="ml-auto inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50"
+                        @click="remove(details)"
+                    >
+                        <Trash2 class="size-4" />Delete
+                    </button>
+                </div>
                 <fieldset
                     v-if="details.recurring"
                     class="space-y-3 border-t pt-4"
@@ -808,5 +927,37 @@ const remove = (event) => {
                 </fieldset>
             </div></Modal
         >
+        <ConfirmationModal
+            :show="!!pendingDelete"
+            max-width="lg"
+            :closeable="!action.processing"
+            @close="pendingDelete = null"
+        >
+            <template #title
+                >Delete {{ pendingDelete?.recurring ? "this series" : "this event" }}?</template
+            >
+            <template #content>
+                <p>
+                    “{{ pendingDelete?.title }}”
+                    {{ pendingDelete?.recurring ? "and every occurrence in the series" : "" }}
+                    will be removed from EventJunction.<template v-if="pendingDelete?.imported">
+                        It stays hidden after future syncs and is not deleted at its source.</template
+                    >
+                </p>
+            </template>
+            <template #footer>
+                <button type="button" class="workspace-secondary mr-2" :disabled="action.processing" @click="pendingDelete = null">
+                    Cancel
+                </button>
+                <button
+                    type="button"
+                    class="workspace-primary !bg-red-700 hover:!bg-red-800"
+                    :disabled="action.processing"
+                    @click="confirmRemove"
+                >
+                    Delete
+                </button>
+            </template>
+        </ConfirmationModal>
     </AppLayout>
 </template>

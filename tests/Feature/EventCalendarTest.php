@@ -12,6 +12,7 @@ use App\Traits\SchemaManagement;
 use Carbon\CarbonImmutable as Date;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Inertia\Testing\AssertableInertia;
 use Tests\TestCase;
 
 class EventCalendarTest extends TestCase
@@ -182,5 +183,25 @@ class EventCalendarTest extends TestCase
         $this->postJson('/events/preview', $payload)->assertOk()->assertJsonCount(3, 'data');
         $this->postJson('/events', $payload)->assertUnprocessable()->assertJsonValidationErrors('event_data.audience');
         $this->getJson('/api/v1/events')->assertJsonPath('meta.total', 0);
+    }
+
+    public function test_events_page_opens_a_linked_event_from_the_dashboard(): void
+    {
+        $this->workspace();
+        $series = $this->series();
+        $undated = Event::create(['event_data' => []])->forceFill(['title' => 'Someday', 'source' => 'google_calendar', 'status' => 'draft']);
+        $undated->save();
+
+        $this->get('/events?event='.$series->id)->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
+            ->where('focusEvent.event_id', $series->id)
+            ->where('focusEvent.occurrence_date', '2027-03-07')
+            ->where('focusEvent.recurring', true)
+            ->etc());
+        $this->get('/events?event='.$undated->id)->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
+            ->where('focusEvent.event_id', $undated->id)
+            ->where('focusEvent.starts_at', null)
+            ->etc());
+        $this->get('/events?event=999999')->assertOk()->assertInertia(fn (AssertableInertia $page) => $page->where('focusEvent', null)->etc());
+        $this->get('/events')->assertOk()->assertInertia(fn (AssertableInertia $page) => $page->where('focusEvent', null)->etc());
     }
 }
