@@ -18,6 +18,7 @@ import {
     Plus,
     Images,
     PanelTop,
+    BookOpenText,
 } from "lucide-vue-next";
 import EventJunctionMark from "@/Components/EventJunctionMark.vue";
 import { signOut } from "@/Lib/supabase";
@@ -47,6 +48,7 @@ const items = computed(() => [
     ],
     ["Integrations", PlugZap, "integrations.index", "integrations.*"],
     ["API access", KeyRound, "api-tokens.index", "api-tokens.*"],
+    ["API docs", BookOpenText, "developers.api", "developers.*"],
     ...(user.value.is_platform_admin ? [["Administration", ShieldCheck, "admin.index", "admin.*"]] : []),
 ]);
 const initials = computed(() =>

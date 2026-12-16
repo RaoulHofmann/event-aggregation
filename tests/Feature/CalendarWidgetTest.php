@@ -162,4 +162,46 @@ class CalendarWidgetTest extends TestCase
         $this->putJson('/events/widget', array_replace($settings, ['appearance' => ['theme' => 'invalid']]))
             ->assertUnprocessable()->assertJsonValidationErrors('appearance.theme');
     }
+
+    public function test_month_layout_shows_a_browsable_month_grid_with_event_details(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-11-19T03:00:00Z'));
+        $owner = User::factory()->create();
+        $team = app(ProvisionTeam::class)->create($owner, 'Public programme');
+        $this->setSchema($team->schema_name);
+        $soon = Event::create(['event_data' => []]);
+        $soon->forceFill(['title' => 'November talk', 'status' => 'published', 'timezone' => 'Australia/Perth', 'starts_at' => '2026-11-25 02:00:00'])->save();
+        $later = Event::create(['event_data' => []]);
+        $later->forceFill(['title' => 'Summer fair', 'status' => 'published', 'timezone' => 'Australia/Perth', 'starts_at' => '2027-02-06 01:30:00'])->save();
+        Event::create(['event_data' => []])->forceFill(['title' => 'Draft December', 'status' => 'draft', 'starts_at' => '2026-12-02 02:00:00'])->save();
+        DB::statement('SET search_path TO public');
+
+        $settings = ['title' => 'Events calendar', 'appearance' => [
+            'layout' => 'month', 'theme' => 'paper', 'brand' => null, 'compact' => false, 'show_description' => false, 'show_credit' => true,
+        ]];
+        $this->actingAs($owner)->put('/events/widget', $settings)->assertRedirect();
+        $this->assertSame('month', CalendarWidget::firstOrFail()->appearanceSettings()['layout']);
+        $url = route('widgets.upcoming.show', CalendarWidget::firstOrFail()->public_id, absolute: false);
+        $this->app['auth']->forgetGuards();
+
+        $this->get($url)->assertOk()->assertSee('November 2026')->assertSee('month-grid', false)
+            ->assertSee('November talk')->assertSee('10am')->assertDontSee('Summer fair')
+            ->assertSee('Wednesday 25 November')->assertSee('?month=2026-12', false)
+            ->assertDontSee('rel="prev"', false);
+        $this->get($url.'?month=2026-12')->assertOk()->assertSee('December 2026')->assertSee('No events in December 2026.')
+            ->assertDontSee('Draft December')->assertSee('?month=2026-11', false);
+        $this->get($url.'?month=2027-02')->assertOk()->assertSee('Summer fair')->assertSee('9:30am');
+        $this->get($url.'?month=2025-01')->assertOk()->assertSee('November 2026');
+        $this->get($url.'?month=2030-01')->assertOk()->assertSee('October 2027')->assertDontSee('rel="next"', false);
+        $this->get($url.'?month[]=x')->assertOk()->assertSee('November 2026');
+        $this->get($url.'?month=2027-02&event='.rawurlencode($later->id.'@2027-02-06'))->assertOk()
+            ->assertSee('Summer fair')->assertSee('Back to events')->assertSee('?month=2027-02', false);
+
+        $this->actingAs($owner)->get('/events/widget/preview?'.http_build_query(['appearance' => ['layout' => 'month'] + $settings['appearance']]))
+            ->assertOk()->assertSee('month-grid', false)->assertSee('Community garden workshop');
+        $this->putJson('/events/widget', array_replace_recursive($settings, ['appearance' => ['layout' => 'poster']]))
+            ->assertUnprocessable()->assertJsonValidationErrors('appearance.layout');
+        $this->get('/embed/upcoming/example?layout=month')->assertOk()->assertSee('month-grid', false);
+        $this->get('/embed/upcoming/example')->assertOk()->assertDontSee('month-grid', false);
+    }
 }
