@@ -350,7 +350,7 @@ class InboundImportsTest extends TestCase
         DB::select("SELECT set_config('search_path', 'public', false)");
         (new SyncInboundEvents($team->id, $connection->id))->handle(app(ImportWriter::class));
 
-        $this->getJson('/api/v1/events?source=ics')->assertOk()
+        $this->getJson('/api/v1/events?source=ics&status=draft')->assertOk()
             ->assertJsonPath('data.0.title', 'Faculty concert')
             ->assertJsonPath('data.0.starts_at', '2026-12-17T03:30:00+00:00');
         Http::assertSent(fn ($request) => $request->url() === $url);
