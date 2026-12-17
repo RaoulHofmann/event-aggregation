@@ -6,6 +6,7 @@ use App\Integrations\Inbound\IcalendarEvents;
 use App\Integrations\Inbound\ImportException;
 use App\Integrations\Inbound\ImportWriter;
 use App\Integrations\Inbound\PublicFeedClient;
+use App\Integrations\Inbound\TrumbaFeed;
 use App\Integrations\Inbound\WordPressEvents;
 use App\Jobs\SyncInboundEvents;
 use App\Models\Event;
@@ -292,6 +293,75 @@ class InboundImportsTest extends TestCase
             ->assertJsonPath('data.0.status', 'draft');
         Http::assertSentCount(1);
         Http::assertSent(fn ($request) => $request->url() === $url && $request->method() === 'GET');
+    }
+
+    public function test_trumba_addresses_are_built_from_the_calendar_web_name(): void
+    {
+        $feed = 'https://www.trumba.com/calendars/sea_campus.ics';
+        $this->assertSame($feed, TrumbaFeed::url(' sea_campus '));
+        $this->assertSame($feed, TrumbaFeed::url('https://www.trumba.com/calendars/sea_campus'));
+        $this->assertSame($feed, TrumbaFeed::url('https://trumba.com/calendars/sea_campus.json'));
+        $this->assertSame($feed, TrumbaFeed::url('webcal://www.trumba.com/calendars/sea_campus.ics'));
+        $this->assertSame('https://www.trumba.com/calendars/uw.events.ics?filterview=Music', TrumbaFeed::url('http://www.trumba.com/calendars/uw.events.rss?filterview=Music'));
+
+        foreach (['', 'two words', '../secret', 'https://example.org/calendars/sea_campus.ics', 'https://www.trumba.com/eventactions/sea_campus', 'https://user@www.trumba.com/calendars/sea_campus', 'https://www.trumba.com:8443/calendars/sea_campus'] as $input) {
+            try {
+                TrumbaFeed::url($input);
+                $this->fail("Accepted {$input}");
+            } catch (ImportException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
+
+    public function test_trumba_preset_imports_the_calendar_feed_and_keeps_its_name_on_edit(): void
+    {
+        [$owner, $team] = $this->workspace();
+        Queue::fake();
+        $this->app->instance(PublicFeedClient::class, new class extends PublicFeedClient
+        {
+            protected function addresses(string $host): array
+            {
+                return ['93.184.216.34'];
+            }
+        });
+        $url = 'https://www.trumba.com/calendars/sea_campus.ics';
+        $feed = implode("\r\n", [
+            'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Trumba Corporation//Trumba Calendar Services 0.11.0//EN',
+            'X-WR-CALNAME:Campus Events',
+            'BEGIN:VEVENT', 'UID:http://uid.trumba.com/event/207742942', 'DTSTAMP:20261101T000000Z',
+            'DTSTART;TZID=America/Los_Angeles:20261216T193000', 'DTEND;TZID=America/Los_Angeles:20261216T210000',
+            'SUMMARY:Faculty concert', 'LOCATION:Meany Hall', 'END:VEVENT', 'END:VCALENDAR', '',
+        ]);
+        Http::fake([$url => Http::response($feed, 200, ['Content-Type' => 'text/calendar'])]);
+
+        $this->actingAs($owner)->post('/integrations/imports/ics', ['name' => 'Campus', 'timezone' => 'UTC', 'preset' => 'trumba', 'feed_url' => 'https://example.org/feed.ics'])
+            ->assertSessionHasErrors('feed_url');
+        $this->post('/integrations/imports/ics', ['name' => 'Campus', 'timezone' => 'UTC', 'preset' => 'other', 'feed_url' => $url])
+            ->assertSessionHasErrors('preset');
+        $this->post('/integrations/imports/ics', ['name' => 'Campus', 'timezone' => 'America/Los_Angeles', 'preset' => 'trumba', 'feed_url' => 'sea_campus'])
+            ->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->setSchema($team->schema_name);
+        $connection = ProviderConnection::firstOrFail();
+        $this->assertSame('ics', $connection->provider);
+        $this->assertSame('trumba', $connection->settings['preset']);
+        $this->assertSame($url, $connection->credentials['feed_url']);
+        DB::select("SELECT set_config('search_path', 'public', false)");
+        (new SyncInboundEvents($team->id, $connection->id))->handle(app(ImportWriter::class));
+
+        $this->getJson('/api/v1/events?source=ics')->assertOk()
+            ->assertJsonPath('data.0.title', 'Faculty concert')
+            ->assertJsonPath('data.0.starts_at', '2026-12-17T03:30:00+00:00');
+        Http::assertSent(fn ($request) => $request->url() === $url);
+
+        $this->put("/integrations/imports/{$connection->id}", ['name' => 'Campus events', 'timezone' => 'America/Los_Angeles', 'feed_url' => 'sea_campus'])
+            ->assertRedirect()->assertSessionHasNoErrors();
+        $this->put("/integrations/imports/{$connection->id}", ['name' => 'Campus events', 'timezone' => 'America/Los_Angeles', 'feed_url' => 'other_calendar'])
+            ->assertSessionHasErrors('feed_url');
+        $this->setSchema($team->schema_name);
+        $this->assertSame('trumba', $connection->fresh()->settings['preset']);
+        DB::select("SELECT set_config('search_path', 'public', false)");
     }
 
     public function test_wordpress_reads_public_paginated_events_and_preserves_all_day_dates(): void

@@ -24,6 +24,14 @@ const csvExample = "title,starts_at,timezone,external_id\nGarden workshop,2026-1
                 <p>For Outlook, look under <strong>Settings → Calendar → Shared calendars → Publish a calendar</strong>. If publishing is available, choose which details to share and copy the <strong>ICS</strong> link. Check the sharing permissions before publishing.</p>
                 <p>Keep unlisted subscription addresses private. EventJunction fetches the feed in the background, so the address must work without a browser sign-in.</p>
             </template>
+            <template v-else-if="provider === 'trumba'">
+                <ol>
+                    <li>Open the published Trumba calendar and find its web name. It is the last part of the calendar's address, such as <code>sea_campus</code> in <code>trumba.com/calendars/sea_campus</code>.</li>
+                    <li>Choose <strong>Add connection</strong>, enter the web name and set the fallback timezone.</li>
+                    <li>Choose <strong>Save and queue import</strong>. EventJunction reads the calendar's public iCalendar feed.</li>
+                </ol>
+                <p>Only calendars published publicly in Trumba can be imported. Imports are read-only, so changes in EventJunction are not sent back to Trumba.</p>
+            </template>
             <template v-else-if="provider === 'csv'">
                 <ol>
                     <li>Put one event on each row. Use <code>title</code> as a column heading and ISO dates such as <code>2026-12-03T10:00</code> for timed events.</li>
