@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{{ $detail ? $detail['title'].' · '.$title : $title }}</title>
-    <link rel="stylesheet" href="/embed-agenda.css?v=3">
+    <link rel="stylesheet" href="/embed-agenda.css?v=4">
 </head>
 <body>
     <main class="agenda{{ $appearance['compact'] ? ' compact' : '' }}{{ $example ? ' example' : '' }}">
@@ -55,7 +55,7 @@
                                 @if ($day['items'])
                                     <ul>
                                         @foreach ($day['items'] as $item)
-                                            <li><a href="{{ $item['url'] }}"><span class="chip-time">{{ $item['short_time'] }}</span> {{ $item['title'] }}</a></li>
+                                            <li><a href="{{ $item['url'] }}"@if ($item['colour']) class="has-colour colour-{{ $item['colour'] }}"@endif><span class="chip-time">{{ $item['short_time'] }}</span> {{ $item['title'] }}</a></li>
                                         @endforeach
                                     </ul>
                                 @endif
@@ -68,7 +68,7 @@
         @elseif ($items)
             <ol>
                 @foreach ($items as $item)
-                    <li>
+                    <li @if ($item['colour']) class="has-colour colour-{{ $item['colour'] }}" @endif>
                         <div class="date" aria-hidden="true"><strong>{{ $item['day'] }}</strong><span>{{ $item['month'] }}</span></div>
                         <div class="event">
                             <h2><a href="{{ $item['url'] }}">{{ $item['title'] }}</a></h2>

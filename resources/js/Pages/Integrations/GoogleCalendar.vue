@@ -3,12 +3,14 @@ import { computed } from "vue";
 import { useForm, Link } from "@inertiajs/vue3";
 import AppLayout from "@/Layouts/AppLayout.vue";
 import { ArrowLeft, ShieldCheck } from "lucide-vue-next";
+import ColourPicker from "@/Components/ColourPicker.vue";
 const props = defineProps({
     connection: Object,
     calendars: Array,
     eventTemplates: Array,
     fieldTemplates: Array,
     sourceFields: { type: Object, default: () => ({}) },
+    colours: { type: Object, default: () => ({}) },
 });
 // The Google Calendar starter template, once created, appears in eventTemplates like any other.
 const starterTemplateId = (() => {
@@ -20,6 +22,7 @@ const form = useForm({
     calendars: (props.connection.settings?.calendars || []).map((c) => c.id),
     template_id: props.connection.template_id || starterTemplateId,
     field_mapping: { ...(props.connection.field_mapping || {}) },
+    colour: props.connection.colour || null,
 });
 const fields = computed(() =>
     props.fieldTemplates.filter((f) =>
@@ -172,6 +175,7 @@ const save = () =>
                         </select>
                     </div>
                 </fieldset>
+                <ColourPicker v-model="form.colour" :colours="colours" name="google-colour" />
                 <p
                     v-for="(error, key) in form.errors"
                     :key="key"

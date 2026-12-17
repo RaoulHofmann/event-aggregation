@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Integrations\Inbound\InboundSources;
 use App\Models\CalendarWidget;
 use App\Models\EventTemplate;
+use App\Models\ProviderConnection;
 use App\Models\Team;
 use App\Services\EventOccurrences;
 use App\Support\PublicSite;
@@ -236,6 +237,7 @@ class CalendarWidgetController extends Controller
                 'time' => $event['all_day'] ? 'All day' : $start->format('g:ia T'),
                 'local_date' => $start->format('Y-m-d'),
                 'short_time' => $event['all_day'] ? 'All day' : $start->format($start->minute ? 'g:ia' : 'ga'),
+                'colour' => ProviderConnection::colourKey($event['colour'] ?? null),
             ];
         }, $events);
         $calendar = $month ? $this->monthGrid($month, $items, $events[0]['timezone'] ?? 'UTC', $link, $pageQuery) : null;

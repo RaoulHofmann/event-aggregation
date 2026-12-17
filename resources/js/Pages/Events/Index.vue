@@ -121,6 +121,8 @@ const sourceNames = {
     website: "Website",
 };
 const sourceName = (source) => sourceNames[source] || source;
+// Events imported from a connection with a chosen colour use it; the rest keep the default green.
+const chipStyle = (e) => (e.colour ? { borderLeftColor: e.colour, backgroundColor: `${e.colour}1a` } : {});
 const matches = (e) =>
     (!source.value || e.source === source.value) &&
     (!template.value || e.template_id === Number(template.value)) &&
@@ -600,12 +602,16 @@ const confirmRemove = () =>
                                 <button
                                     v-for="e in onDay(d).slice(0, 3)"
                                     :key="e.id"
-                                    class="mb-1 block w-full rounded border-l-2 border-emerald-600 bg-emerald-50 px-2 py-1 text-left text-xs text-emerald-950 hover:bg-emerald-100"
-                                    :class="
+                                    class="mb-1 block w-full rounded border-l-2 px-2 py-1 text-left text-xs hover:brightness-95"
+                                    :class="[
+                                        e.colour
+                                            ? 'text-slate-900'
+                                            : 'border-emerald-600 bg-emerald-50 text-emerald-950',
                                         e.status === 'cancelled'
                                             ? 'line-through opacity-60'
-                                            : ''
-                                    "
+                                            : '',
+                                    ]"
+                                    :style="chipStyle(e)"
                                     @click="showDetails(e)"
                                 >
                                     <span class="font-medium"
@@ -652,7 +658,9 @@ const confirmRemove = () =>
                     <button
                         v-for="e in g.items"
                         :key="e.id"
-                        class="mb-2 flex w-full flex-wrap gap-3 rounded-lg border p-3 text-left hover:bg-slate-50"
+                        class="mb-2 flex w-full flex-wrap items-center gap-3 rounded-lg border p-3 text-left hover:bg-slate-50"
+                        :class="e.colour ? 'border-l-4' : ''"
+                        :style="e.colour ? { borderLeftColor: e.colour } : {}"
                         @click="showDetails(e)"
                     >
                         <span class="text-sm text-emerald-800">{{
@@ -797,7 +805,7 @@ const confirmRemove = () =>
             ><div v-if="details" class="space-y-5 bg-white p-6">
                 <div class="flex items-start justify-between gap-4">
                     <div class="min-w-0">
-                        <h2 class="text-xl font-semibold [overflow-wrap:anywhere]">{{ details.title }}</h2>
+                        <h2 class="flex items-center gap-2 text-xl font-semibold [overflow-wrap:anywhere]"><span v-if="details.colour" class="size-3 shrink-0 rounded-full" :style="{ backgroundColor: details.colour }" aria-hidden="true"></span>{{ details.title }}</h2>
                         <p class="mt-1 text-sm text-slate-700">{{ when(details) }}</p>
                         <p class="mt-1 text-xs text-slate-500">
                             {{ sourceName(details.source) }} ·
