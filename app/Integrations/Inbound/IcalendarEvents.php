@@ -75,7 +75,7 @@ class IcalendarEvents
                         $key = $this->key($event, (string) $uid, $fallback);
                         $hash = hash('sha256', $key);
                         if (! isset($rows[$hash])) {
-                            $rows[$hash] = $this->normalise($event, $key, $fallback, $iterator->getDtEnd());
+                            $rows[$hash] = $this->normalise($event, $key, $fallback, $iterator->getDtEnd(), (string) $uid);
                         }
                         if (count($rows) > 2000) {
                             throw new ImportException('This feed exceeds the current calendar import limit.');
@@ -115,7 +115,7 @@ class IcalendarEvents
             : (isset($event->DURATION) ? $start->add($event->DURATION->getDateInterval()) : $start);
     }
 
-    private function normalise(Component $event, string $key, DateTimeZone $fallback, ?\DateTimeInterface $end = null): ImportedEvent
+    private function normalise(Component $event, string $key, DateTimeZone $fallback, ?\DateTimeInterface $end = null, ?string $series = null): ImportedEvent
     {
         if ($this->cancelled($event)) {
             return ImportedEvent::make($key, ['cancelled' => true]);
@@ -134,6 +134,6 @@ class IcalendarEvents
             'timezone' => $zone,
             'all_day' => $allDay,
             'url' => isset($event->URL) ? (string) $event->URL : null,
-        ], array_filter(['calendar' => $this->calendarName]));
+        ], array_filter(['calendar' => $this->calendarName, 'series_uid' => $series]));
     }
 }

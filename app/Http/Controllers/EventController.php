@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Integrations\Inbound\InboundSources;
 
 use App\Http\Resources\EventResource;
+use Illuminate\Http\Resources\Json\JsonResource;
 use App\Models\Event;
 use App\Models\EventTemplate;
 use App\Models\FieldTemplate;
@@ -68,12 +69,31 @@ class EventController extends Controller
 
     public function occurrences(Request $request, EventOccurrences $occurrences)
     {
-        $data = $request->validate(['from' => ['required', 'date'], 'to' => ['required', 'date', 'after:from'], 'search' => ['nullable', 'string', 'max:255'], 'source' => ['nullable', 'in:'.implode(',', InboundSources::EVENT_SOURCES)], 'template' => ['nullable', 'integer'], 'status' => ['nullable', 'in:draft,published,cancelled']]);
-        $from = CarbonImmutable::parse($data['from'])->utc();
-        $to = CarbonImmutable::parse($data['to'])->utc();
+        $request->merge($this->repairOffsets($request, ['from', 'to']));
+        $data = $request->validate(['from' => ['nullable', 'date'], 'to' => ['nullable', 'date'], 'search' => ['nullable', 'string', 'max:255'], 'source' => ['nullable', 'in:'.implode(',', InboundSources::EVENT_SOURCES)], 'template' => ['nullable', 'integer'], 'status' => ['nullable', 'in:draft,published,cancelled']]);
+        // Without a window, return the next 30 days from the start of today (UTC).
+        $from = isset($data['from']) ? CarbonImmutable::parse($data['from'])->utc() : now()->utc()->startOfDay()->toImmutable();
+        $to = isset($data['to']) ? CarbonImmutable::parse($data['to'])->utc() : $from->addDays(30);
+        if ($to <= $from) {
+            throw ValidationException::withMessages(['to' => 'The to field must be a date after from.']);
+        }
         abort_if($from->diffInDays($to) > 93, 422, 'Choose a calendar window of 93 days or fewer.');
 
         return response()->json(['data' => $occurrences->window($from, $to, $data, $request->attributes->get('api_workspace')->id)]);
+    }
+
+    // An unencoded "+" in a query string arrives as a space, so 2026-12-01T00:00:00+08:00 reads as "...00:00 08:00".
+    private function repairOffsets(Request $request, array $keys): array
+    {
+        $repaired = [];
+        foreach ($keys as $key) {
+            $value = $request->query($key);
+            if (is_string($value) && preg_match('/^(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?) (\d{2}:?\d{2})$/', $value, $m)) {
+                $repaired[$key] = $m[1].'+'.$m[2];
+            }
+        }
+
+        return $repaired;
     }
 
     public function exception(Request $request, Event $event)
@@ -137,19 +157,83 @@ class EventController extends Controller
 
     public function versioned(Request $request)
     {
-        $filters = $request->validate(['source' => ['nullable', 'in:'.implode(',', InboundSources::EVENT_SOURCES)], 'status' => ['nullable', 'in:draft,published,cancelled,all'], 'sort' => ['nullable', 'in:starts_at,-starts_at,-id'], 'starts_after' => ['nullable', 'date'], 'starts_before' => ['nullable', 'date'], 'per_page' => ['nullable', 'integer', 'min:1', 'max:100'], 'page' => ['nullable', 'integer', 'min:1']]);
+        $request->merge($this->repairOffsets($request, ['starts_after', 'starts_before']));
+        $filters = $request->validate(['source' => ['nullable', 'in:'.implode(',', InboundSources::EVENT_SOURCES)], 'status' => ['nullable', 'in:draft,published,cancelled,all'], 'sort' => ['nullable', 'in:starts_at,-starts_at,-id'], 'starts_after' => ['nullable', 'date'], 'starts_before' => ['nullable', 'date'], 'group' => ['nullable', 'in:series'], 'per_page' => ['nullable', 'integer', 'min:1', 'max:100'], 'page' => ['nullable', 'integer', 'min:1']]);
         // Published only, soonest first, unless the caller asks otherwise.
         $status = $filters['status'] ?? 'published';
         $sort = $filters['sort'] ?? 'starts_at';
-        $events = Event::with('template:id,name')
+        $grouped = ($filters['group'] ?? null) === 'series';
+        $query = Event::query()
             ->when($filters['source'] ?? null, fn ($q, $v) => $q->where('source', $v))
             ->when($status !== 'all', fn ($q) => $q->where('status', $status))
-            ->when($filters['starts_after'] ?? null, fn ($q, $v) => $q->where('starts_at', '>=', $v))
-            ->when($filters['starts_before'] ?? null, fn ($q, $v) => $q->where('starts_at', '<=', $v))
+            // A grouped native series matches while its rule can still produce dates after starts_after.
+            ->when($filters['starts_after'] ?? null, fn ($q, $v) => $grouped
+                ? $q->where(fn ($q) => $q->where('starts_at', '>=', $v)->orWhere(fn ($q) => $q->whereNotNull('recurrence')->where(fn ($q) => $q->whereRaw("recurrence->>'until' is null")->orWhereRaw("(recurrence->>'until')::date >= ?::date", [CarbonImmutable::parse($v)->toDateString()]))))
+                : $q->where('starts_at', '>=', $v))
+            ->when($filters['starts_before'] ?? null, fn ($q, $v) => $q->where('starts_at', '<=', $v));
+
+        if ($grouped) {
+            return $this->seriesPage($request, $query, $sort, $filters);
+        }
+
+        $events = $query->with('template:id,name')
             ->when($sort === '-id', fn ($q) => $q->orderByDesc('id'), fn ($q) => $q->orderByRaw('starts_at '.($sort === '-starts_at' ? 'desc' : 'asc').' nulls last')->orderBy('id'))
             ->paginate($filters['per_page'] ?? 25)->withQueryString();
 
         return EventResource::collection($events);
+    }
+
+    // Native repeats are one record; imported repeats are one record per date that share a provider series ID.
+    private const SERIES_KEY = "coalesce(provider_connection_id::text || ':' || coalesce(source_snapshot->>'series_uid', source_snapshot->>'google_recurring_event_id'), 'event:' || id::text)";
+
+    private function seriesPage(Request $request, $query, string $sort, array $filters)
+    {
+        $key = self::SERIES_KEY;
+        $page = (clone $query)->selectRaw("{$key} as series_key, min(starts_at) as first_start, max(starts_at) as last_start, min(id) as first_id, max(id) as last_id")
+            ->groupByRaw($key)
+            ->when($sort === '-id', fn ($q) => $q->orderByDesc('last_id'), fn ($q) => $sort === '-starts_at'
+                ? $q->orderByRaw('max(starts_at) desc nulls last')->orderByDesc('last_id')
+                : $q->orderByRaw('min(starts_at) asc nulls last')->orderBy('first_id'))
+            ->paginate($filters['per_page'] ?? 25)->withQueryString();
+        $keys = $page->getCollection()->pluck('series_key')->all();
+        $members = $keys ? (clone $query)->with('template:id,name')->whereRaw("{$key} in (".implode(',', array_fill(0, count($keys), '?')).')', $keys)
+            ->selectRaw("events.*, {$key} as series_key")->orderByRaw('starts_at asc nulls last')->orderBy('id')->get()->groupBy('series_key') : collect();
+        $from = isset($filters['starts_after']) ? CarbonImmutable::parse($filters['starts_after'])->utc() : null;
+        $until = isset($filters['starts_before']) ? CarbonImmutable::parse($filters['starts_before'])->utc() : null;
+        $workspace = $request->attributes->get('api_workspace')?->id;
+
+        $page->setCollection($page->getCollection()->map(function ($row) use ($members, $from, $until, $workspace, $request) {
+            $events = $members->get($row->series_key, collect());
+            $first = $events->first();
+            if ($first->recurrence) {
+                $start = CarbonImmutable::instance($first->starts_at)->utc();
+                $occurrences = collect(app(EventOccurrences::class)->forEvent($first, $start, CarbonImmutable::parse('9999-01-01'), workspace: $workspace))
+                    ->filter(fn ($o) => (! $from || $o['starts_at'] >= $from->toIso8601String()) && (! $until || $o['starts_at'] <= $until->toIso8601String()))
+                    ->map(fn ($o) => array_intersect_key($o, array_flip(['id', 'event_id', 'occurrence_date', 'title', 'starts_at', 'ends_at', 'start_date', 'end_date', 'status'])))
+                    ->values();
+            } else {
+                $occurrences = $events->map(function (Event $event) {
+                    $zone = $event->timezone ?: 'UTC';
+                    $start = $event->starts_at ? CarbonImmutable::instance($event->starts_at)->setTimezone($zone) : null;
+                    $end = $event->ends_at ? CarbonImmutable::instance($event->ends_at)->setTimezone($zone) : $start;
+
+                    return ['id' => $start ? $event->id.'@'.$start->toDateString() : (string) $event->id, 'event_id' => $event->id, 'occurrence_date' => $start?->toDateString(),
+                        'title' => $event->title ?: ($event->event_data['title'] ?? $event->event_data['name'] ?? 'Untitled event'),
+                        'starts_at' => $start?->utc()->toIso8601String(), 'ends_at' => $end?->utc()->toIso8601String(),
+                        'start_date' => $start?->toDateString(), 'end_date' => $end?->toDateString(), 'status' => $event->status];
+                })->values();
+            }
+
+            return [
+                'series_id' => $row->series_key,
+                'recurring' => (bool) $first->recurrence || ! str_starts_with($row->series_key, 'event:'),
+                'occurrence_count' => $occurrences->count(),
+                'event' => (new EventResource($first))->toArray($request),
+                'occurrences' => $occurrences->all(),
+            ];
+        }));
+
+        return JsonResource::collection($page);
     }
 
     private function data(Request $request, bool $validateCustom = true, ?int $retainedTemplateId = null): array

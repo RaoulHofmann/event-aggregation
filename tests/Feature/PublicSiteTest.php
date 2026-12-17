@@ -118,6 +118,8 @@ class PublicSiteTest extends TestCase
         $this->assertEqualsCanonicalizing(['get', 'put'], array_keys($specification['paths']['/api/v1/events/{id}']));
         $this->assertArrayHasKey('requestBody', $specification['paths']['/api/v1/event-templates']['post']);
         $this->assertSame('bearer', $specification['components']['securitySchemes']['apiKey']['scheme']);
-        $this->assertTrue($specification['paths']['/api/v1/occurrences']['get']['parameters'][0]['required']);
+        $this->assertFalse($specification['paths']['/api/v1/occurrences']['get']['parameters'][0]['required'] ?? false);
+        $this->assertContains('group', array_column($specification['paths']['/api/v1/events']['get']['parameters'], 'name'));
+        $this->assertArrayHasKey('EventSeries', $specification['components']['schemas']);
     }
 }

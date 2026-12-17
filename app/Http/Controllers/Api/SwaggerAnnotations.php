@@ -92,6 +92,23 @@ use OpenApi\Attributes as OA;
             new OA\Property(property: 'custom_fields', oneOf: [new OA\Schema(type: 'object', additionalProperties: true), new OA\Schema(type: 'array', items: new OA\Items())]),
             new OA\Property(property: 'updated_at', type: 'string', format: 'date-time', nullable: true),
         ]),
+        new OA\Schema(schema: 'EventSeries', type: 'object', properties: [
+            new OA\Property(property: 'series_id', description: 'event:{id} for a native or single event, or {connection id}:{provider series ID} for imported repeats.', type: 'string', example: 'event:42'),
+            new OA\Property(property: 'recurring', type: 'boolean'),
+            new OA\Property(property: 'occurrence_count', type: 'integer'),
+            new OA\Property(property: 'event', ref: '#/components/schemas/CanonicalEvent', description: 'The first matching record of the series.'),
+            new OA\Property(property: 'occurrences', type: 'array', items: new OA\Items(type: 'object', properties: [
+                new OA\Property(property: 'id', type: 'string', example: '42@2026-11-21'),
+                new OA\Property(property: 'event_id', type: 'integer'),
+                new OA\Property(property: 'occurrence_date', type: 'string', format: 'date', nullable: true),
+                new OA\Property(property: 'title', type: 'string'),
+                new OA\Property(property: 'starts_at', type: 'string', format: 'date-time', nullable: true),
+                new OA\Property(property: 'ends_at', type: 'string', format: 'date-time', nullable: true),
+                new OA\Property(property: 'start_date', type: 'string', format: 'date', nullable: true),
+                new OA\Property(property: 'end_date', type: 'string', format: 'date', nullable: true),
+                new OA\Property(property: 'status', type: 'string', enum: ['draft', 'published', 'cancelled']),
+            ])),
+        ]),
         new OA\Schema(schema: 'Occurrence', type: 'object', properties: [
             new OA\Property(property: 'id', description: 'Event ID and original local date. Rescheduling retains this ID.', type: 'string', example: '42@2026-11-21'),
             new OA\Property(property: 'event_id', type: 'integer'),
@@ -122,7 +139,7 @@ class SwaggerAnnotations
     #[OA\Get(
         path: '/api/v1/events',
         summary: 'List native and imported events',
-        description: 'Returns event records and recurrence definitions, published events only and soonest start first unless status or sort say otherwise. Use calendar occurrences for expanded dates.',
+        description: 'Returns event records and recurrence definitions, published events only and soonest start first unless status or sort say otherwise. Use group=series for one entry per repeating series, or calendar occurrences for expanded dates in a window.',
         tags: ['Events'],
         security: [['apiKey' => []]],
         parameters: [
@@ -131,12 +148,13 @@ class SwaggerAnnotations
             new OA\Parameter(name: 'sort', in: 'query', description: 'starts_at (soonest first, the default), -starts_at (latest first) or -id (newest record first). Events without a start come last.', schema: new OA\Schema(type: 'string', enum: ['starts_at', '-starts_at', '-id'], default: 'starts_at')),
             new OA\Parameter(name: 'starts_after', in: 'query', description: 'Inclusive lower bound on the event start.', schema: new OA\Schema(type: 'string', format: 'date-time')),
             new OA\Parameter(name: 'starts_before', in: 'query', description: 'Inclusive upper bound on the event start.', schema: new OA\Schema(type: 'string', format: 'date-time')),
+            new OA\Parameter(name: 'group', in: 'query', description: 'series returns one EventSeries entry per repeating series (native rule, Google Calendar series or calendar feed UID) with its occurrences, instead of one CanonicalEvent per record. Pagination then counts series.', schema: new OA\Schema(type: 'string', enum: ['series'])),
             new OA\Parameter(name: 'page', in: 'query', schema: new OA\Schema(type: 'integer', minimum: 1)),
             new OA\Parameter(name: 'per_page', in: 'query', schema: new OA\Schema(type: 'integer', minimum: 1, maximum: 100, default: 25)),
         ],
         responses: [
-            new OA\Response(response: 200, description: 'Paginated events', content: new OA\JsonContent(type: 'object', properties: [
-                new OA\Property(property: 'data', type: 'array', items: new OA\Items(ref: '#/components/schemas/CanonicalEvent')),
+            new OA\Response(response: 200, description: 'Paginated events, or series with group=series', content: new OA\JsonContent(type: 'object', properties: [
+                new OA\Property(property: 'data', type: 'array', items: new OA\Items(oneOf: [new OA\Schema(ref: '#/components/schemas/CanonicalEvent'), new OA\Schema(ref: '#/components/schemas/EventSeries')])),
                 new OA\Property(property: 'links', type: 'object'),
                 new OA\Property(property: 'meta', type: 'object'),
             ])),
@@ -151,12 +169,12 @@ class SwaggerAnnotations
     #[OA\Get(
         path: '/api/v1/occurrences',
         summary: 'List calendar occurrences',
-        description: 'Returns events overlapping a window of up to 93 days, sorted by start. Limited to 500 candidate events and 5,000 occurrences.',
+        description: 'Returns events overlapping a window of up to 93 days (the next 30 days by default), sorted by start. Limited to 500 candidate events and 5,000 occurrences.',
         tags: ['Events'],
         security: [['apiKey' => []]],
         parameters: [
-            new OA\Parameter(name: 'from', in: 'query', required: true, description: 'ISO date or timestamp.', schema: new OA\Schema(type: 'string', example: '2026-11-01T00:00:00Z')),
-            new OA\Parameter(name: 'to', in: 'query', required: true, description: 'Exclusive ISO date or timestamp.', schema: new OA\Schema(type: 'string', example: '2026-12-01T00:00:00Z')),
+            new OA\Parameter(name: 'from', in: 'query', description: 'ISO date or timestamp. Defaults to the start of today (UTC). Encode a + offset as %2B.', schema: new OA\Schema(type: 'string', example: '2026-11-01T00:00:00Z')),
+            new OA\Parameter(name: 'to', in: 'query', description: 'Exclusive ISO date or timestamp. Defaults to 30 days after from.', schema: new OA\Schema(type: 'string', example: '2026-12-01T00:00:00Z')),
             new OA\Parameter(name: 'search', in: 'query', description: 'Search event titles.', schema: new OA\Schema(type: 'string', maxLength: 255)),
             new OA\Parameter(name: 'template', in: 'query', description: 'Event template ID.', schema: new OA\Schema(type: 'integer')),
             new OA\Parameter(ref: '#/components/parameters/Source'),

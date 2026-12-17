@@ -144,8 +144,33 @@ import ApiExample from "@/Components/ApiExample.vue";
                                         <td>
                                             Inclusive date/time bounds on the
                                             source event’s start. For repeating
-                                            dates, use the occurrence endpoint
-                                            instead.
+                                            dates, use <code>group=series</code>
+                                            or the occurrence endpoint.
+                                        </td>
+                                    </tr>
+                                    <tr>
+                                        <td>group</td>
+                                        <td>
+                                            <code>series</code> returns one
+                                            entry per repeating series instead
+                                            of one per record. Each entry has a
+                                            <code>series_id</code>,
+                                            <code>recurring</code>, the first
+                                            matching <code>event</code> record
+                                            and its <code>occurrences</code>
+                                            (event ID, original date, UTC
+                                            start/end and status). Native
+                                            repeats list their scheduled dates,
+                                            skipping cancelled ones; imported
+                                            repeats (Google Calendar and
+                                            calendar feeds) list the dates that
+                                            were imported. With
+                                            <code>starts_after</code> or
+                                            <code>starts_before</code>, only
+                                            dates in that range are listed, and
+                                            a native series that began earlier
+                                            still appears while it has later
+                                            dates. Pagination counts series.
                                         </td>
                                     </tr>
                                     <tr>
@@ -171,7 +196,11 @@ import ApiExample from "@/Components/ApiExample.vue";
                         <p>
                             Supply <code>from</code> and <code>to</code> as ISO
                             dates or timestamps. The end is exclusive, and a
-                            window can cover up to 93 days. Results include any
+                            window can cover up to 93 days. Without them, the
+                            window is the next 30 days from the start of today
+                            (UTC); with only <code>from</code>, it runs 30 days
+                            from there. URL-encode a <code>+</code> offset as
+                            <code>%2B</code>, or use <code>Z</code>. Results include any
                             event overlapping that window, including moved
                             occurrences that enter it, sorted by start time.
                         </p>
