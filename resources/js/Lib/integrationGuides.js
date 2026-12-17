@@ -24,6 +24,11 @@ export const integrationGuides = {
         text: "Subscribe to an HTTPS iCalendar (.ics) feed from Outlook or another calendar or event site.",
         title: "How to add a calendar feed",
     },
+    trumba: {
+        label: "Trumba",
+        text: "Import a published Trumba calendar using its web name.",
+        title: "How to connect Trumba",
+    },
     csv: {
         label: "CSV file",
         text: "Preview and import up to 500 event rows from a spreadsheet.",

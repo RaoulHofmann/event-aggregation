@@ -17,6 +17,7 @@ const props = defineProps({
 
 const providers = {
     ics: integrationGuides.ics,
+    trumba: integrationGuides.trumba,
     csv: integrationGuides.csv,
     wordpress: integrationGuides.wordpress,
     eventbrite: integrationGuides.eventbrite,
@@ -29,6 +30,10 @@ const statusMessages = {
     error: "Import failed",
     disconnected: "Disconnected",
 };
+// Presets are calendar feeds whose address is built from a short identifier.
+const presets = { trumba: "ics" };
+const backend = (key) => presets[key] ?? key;
+const kind = (connection) => connection.settings?.preset ?? connection.provider;
 const editing = ref(null);
 const settingsHeading = ref(null);
 const provider = ref(null);
@@ -46,7 +51,7 @@ const form = useForm({
     file: null,
 });
 const zones = computed(() => importTimezones(form.timezone));
-const sourceFields = computed(() => props.starterTemplates[provider.value] ?? {});
+const sourceFields = computed(() => props.starterTemplates[backend(provider.value)] ?? {});
 const canCreateTemplate = computed(() => Object.keys(sourceFields.value).length > 0
     && !props.eventTemplates.some((template) => template.id === editing.value?.settings?.starter_template_id));
 const action = useForm({});
@@ -78,16 +83,19 @@ function close() {
 }
 
 function submit() {
-    form.transform((data) => data.template_id === "new"
-        ? { ...data, template_id: null, create_template: true }
-        : data);
+    const preset = presets[provider.value] && !editing.value ? { preset: provider.value } : {};
+    form.transform((data) => ({
+        ...data,
+        ...preset,
+        ...(data.template_id === "new" ? { template_id: null, create_template: true } : {}),
+    }));
     const options = { preserveScroll: true, onSuccess: close };
     if (provider.value === "csv") {
         form.post(route("integrations.imports.csv.store"), { ...options, forceFormData: true });
     } else if (editing.value) {
         form.put(route("integrations.imports.update", editing.value.id), options);
     } else {
-        form.post(route("integrations.imports.store", provider.value), options);
+        form.post(route("integrations.imports.store", backend(provider.value)), options);
     }
 }
 
@@ -152,6 +160,11 @@ function disconnect(connection) {
                         <input v-model="form.api_key" type="password" autocomplete="off" :required="!editing || editing.status === 'disconnected'" class="workspace-input mt-1 block w-full" />
                     </label>
                 </template>
+                <label v-else-if="provider === 'trumba'" class="block font-medium">
+                    Trumba calendar web name or address
+                    <input v-model="form.feed_url" type="text" autocomplete="off" spellcheck="false" placeholder="sea_campus" :required="!editing || editing.status === 'disconnected'" class="workspace-input mt-1 block w-full" />
+                    <span class="mt-1 block text-sm font-normal text-slate-600">For <code>trumba.com/calendars/sea_campus</code>, enter <code>sea_campus</code>. A full Trumba feed address also works.</span>
+                </label>
                 <label v-else-if="provider !== 'csv'" class="block font-medium">
                     {{ provider === 'ics' ? 'Calendar feed URL' : 'WordPress site URL' }}
                     <input v-model="form.feed_url" type="url" autocomplete="off" placeholder="https://" :required="!editing || editing.status === 'disconnected'" class="workspace-input mt-1 block w-full" />
@@ -206,10 +219,10 @@ function disconnect(connection) {
                 <div class="flex flex-wrap items-start justify-between gap-3">
                     <div class="min-w-0">
                         <h3 class="break-words font-semibold">{{ connection.name }}</h3>
-                        <p class="text-sm text-slate-600">{{ providers[connection.provider].label }} · {{ statusMessages[connection.status] ?? connection.status }}</p>
+                        <p class="text-sm text-slate-600">{{ providers[kind(connection)].label }} · {{ statusMessages[connection.status] ?? connection.status }}</p>
                     </div>
                     <div class="flex flex-wrap items-center gap-2">
-                        <button class="workspace-secondary" type="button" @click="open(connection.provider, connection)">Edit connection</button>
+                        <button class="workspace-secondary" type="button" @click="open(kind(connection), connection)">Edit connection</button>
                         <button v-if="!['disconnected', 'reconnect_required'].includes(connection.status)" :disabled="action.processing || ['queued', 'syncing'].includes(connection.status)" class="workspace-secondary" type="button" @click="action.post(route('integrations.sync', connection.id), { preserveScroll: true })">Sync now</button>
                         <button v-if="connection.status !== 'disconnected'" :disabled="action.processing" class="workspace-secondary" type="button" @click="disconnect(connection)">Disconnect</button>
                     </div>

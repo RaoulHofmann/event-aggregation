@@ -9,6 +9,7 @@ use App\Integrations\Inbound\ImportOptions;
 use App\Integrations\Inbound\ImportWriter;
 use App\Integrations\Inbound\PublicFeedClient;
 use App\Integrations\Inbound\SourceTemplates;
+use App\Integrations\Inbound\TrumbaFeed;
 use App\Integrations\Inbound\WebsiteEvent;
 use App\Jobs\SyncInboundEvents;
 use App\Models\Event;
@@ -19,6 +20,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 class InboundImportController extends Controller
@@ -59,12 +61,19 @@ class InboundImportController extends Controller
         if ($provider === 'eventbrite') {
             $rules['organization_id'] = ['required', 'regex:/^[0-9]{1,30}$/D'];
         }
+        if ($provider === 'ics' && ! $record) {
+            $rules['preset'] = ['nullable', Rule::in(['trumba'])];
+        }
         $sourceFields = SourceTemplates::DEFINITIONS[$provider] ?? [];
         $rules['create_template'] = $sourceFields ? ['sometimes', 'boolean'] : ['prohibited'];
         $data = $options->validate($request, $rules, array_keys($sourceFields));
         $secret = $data[$key] ?? null;
+        $preset = $record ? ($record->settings['preset'] ?? null) : ($data['preset'] ?? null);
         if ($secret && $provider !== 'eventbrite') {
             try {
+                if ($preset === 'trumba') {
+                    $secret = TrumbaFeed::url($secret);
+                }
                 $feeds->hostname($secret);
             } catch (ImportException $error) {
                 throw ValidationException::withMessages([$key => $error->getMessage()]);
@@ -74,7 +83,7 @@ class InboundImportController extends Controller
             }
         }
 
-        $record = DB::transaction(function () use ($record, $provider, $data, $key, $secret) {
+        $record = DB::transaction(function () use ($record, $provider, $data, $key, $secret, $preset) {
             $active = $record ? ProviderConnection::whereKey($record->id)->lockForUpdate()->firstOrFail() : new ProviderConnection(['provider' => $provider]);
             $previous = $active->settings ?? [];
             $credentials = $active->credentials ?? [];
@@ -105,7 +114,7 @@ class InboundImportController extends Controller
                 'name' => $data['name'],
                 'credentials' => [$key => $secret],
                 'settings' => array_filter([
-                    'identity' => $identity, 'revision' => (string) Str::uuid(),
+                    'identity' => $identity, 'revision' => (string) Str::uuid(), 'preset' => $preset,
                     'timezone' => $data['timezone'], 'organization_id' => $data['organization_id'] ?? null,
                     'starter_template_id' => $starterId, 'starter_template_mapping' => $starterMapping,
                 ]),
