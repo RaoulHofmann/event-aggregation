@@ -2,15 +2,27 @@
 import { ref, computed } from "vue";
 import { useForm, usePoll } from "@inertiajs/vue3";
 import {
+    CalendarDays,
+    CalendarRange,
+    FileSpreadsheet,
+    Globe,
+    HeartHandshake,
+    Pencil,
     Plus,
     RefreshCw,
+    Rss,
+    Ticket,
+    Unplug,
     X,
 } from "lucide-vue-next";
 import AppLayout from "@/Layouts/AppLayout.vue";
 import InboundImports from "@/Components/InboundImports.vue";
+import WebsiteEventImport from "@/Components/WebsiteEventImport.vue";
 import ProviderSetupGuide from "@/Components/ProviderSetupGuide.vue";
+import ColourPicker from "@/Components/ColourPicker.vue";
 import Modal from "@/Components/Modal.vue";
 import ConfirmationModal from "@/Components/ConfirmationModal.vue";
+import { integrationGuides } from "@/Lib/integrationGuides";
 const props = defineProps({
     connections: Array,
     googleConfigured: Boolean,
@@ -18,8 +30,47 @@ const props = defineProps({
     eventTemplates: Array,
     fieldTemplates: Array,
     starterTemplates: Object,
+    colours: { type: Object, default: () => ({}) },
 });
 usePoll(10000, { only: ["connections"] });
+
+// Every source shares one look: an icon tile, its name and what it imports.
+const sources = {
+    humanitix: { icon: HeartHandshake, tile: "bg-orange-50 text-orange-700" },
+    google_calendar: { icon: CalendarDays, tile: "bg-blue-50 text-blue-700" },
+    ics: { icon: Rss, tile: "bg-amber-50 text-amber-800" },
+    trumba: { icon: CalendarRange, tile: "bg-rose-50 text-rose-700" },
+    wordpress: { icon: Globe, tile: "bg-sky-50 text-sky-700" },
+    eventbrite: { icon: Ticket, tile: "bg-orange-50 text-orange-800" },
+    csv: { icon: FileSpreadsheet, tile: "bg-emerald-50 text-emerald-800" },
+};
+const inboundProviders = ["ics", "wordpress", "eventbrite"];
+// CSV and website imports are one-off uploads, so they have no connection to manage.
+const listed = computed(() =>
+    props.connections.filter((c) => ["humanitix", "google_calendar", ...inboundProviders].includes(c.provider)),
+);
+const kind = (c) => c.settings?.preset ?? c.provider;
+const templateName = (c) =>
+    props.eventTemplates.find((t) => t.id === c.template_id)?.name || "Template created on next sync";
+const lastSynced = (c) =>
+    c.last_synced_at
+        ? `Last synced ${new Date(c.last_synced_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`
+        : "Not synced yet";
+const statuses = {
+    pending: ["Not yet synced", "bg-slate-100 text-slate-700"],
+    needs_configuration: ["Choose calendars", "bg-amber-50 text-amber-800"],
+    reconnect_required: ["Reconnect required", "bg-red-50 text-red-700"],
+    queued: ["Sync queued", "bg-sky-50 text-sky-800"],
+    syncing: ["Syncing", "bg-sky-50 text-sky-800"],
+    connected: ["Up to date", "bg-emerald-50 text-emerald-800"],
+    error: ["Needs attention", "bg-red-50 text-red-700"],
+    disconnected: ["Disconnected", "bg-slate-100 text-slate-600"],
+};
+const status = (c) => statuses[c.status] ?? [c.status, "bg-slate-100 text-slate-700"];
+const canSync = (c) => !["disconnected", "reconnect_required", "needs_configuration"].includes(c.status);
+const busy = (c) => ["queued", "syncing"].includes(c.status);
+
+const inbound = ref(null);
 const showForm = ref(false),
     selected = ref(null),
     disconnecting = ref(null),
@@ -28,6 +79,7 @@ const showForm = ref(false),
         api_key: "",
         template_id: "",
         field_mapping: {},
+        colour: null,
     }),
     action = useForm({});
 const mappingFields = computed(() =>
@@ -57,24 +109,19 @@ const starterTemplateId = (record) => {
     return props.eventTemplates.some((t) => t.id === id) ? id : "";
 };
 const canCreateTemplate = computed(() => !starterTemplateId(selected.value));
-const labels = {
-    pending: "Not yet synced",
-    needs_configuration: "Choose calendars",
-    reconnect_required: "Reconnect required",
-    queued: "Sync queued",
-    syncing: "Syncing",
-    connected: "Up to date",
-    error: "Needs attention",
-    disconnected: "Disconnected",
-};
-const open = (record = null) => {
+const openHumanitix = (record = null) => {
     selected.value = record;
     form.reset();
     form.clearErrors();
     form.name = record?.name || "My Humanitix account";
     form.template_id = record?.template_id || starterTemplateId(record);
     form.field_mapping = { ...(record?.field_mapping || {}) };
+    form.colour = record?.colour || null;
     showForm.value = true;
+};
+const edit = (c) => {
+    if (c.provider === "humanitix") openHumanitix(c);
+    else inbound.value.open(kind(c), c);
 };
 const save = () =>
         form[selected.value ? "put" : "post"](
@@ -83,6 +130,7 @@ const save = () =>
                 selected.value?.id,
             ),
             {
+                preserveScroll: true,
                 onSuccess: () => {
                     form.reset("api_key");
                     showForm.value = false;
@@ -90,253 +138,165 @@ const save = () =>
             },
         ),
     close = () => {
+        if (form.processing) return;
         form.reset("api_key");
         showForm.value = false;
     },
+    sync = (c) => action.post(route("integrations.sync", c.id), { preserveScroll: true }),
     disconnect = () =>
         action.delete(route("integrations.destroy", disconnecting.value.id), {
+            preserveScroll: true,
             onSuccess: () => (disconnecting.value = null),
         });
 </script>
 <template>
     <AppLayout title="Integrations">
-        <h1 class="mb-8 text-3xl font-semibold">Integrations</h1>
-        <section class="workspace-panel p-6 sm:p-8" aria-labelledby="humanitix-heading">
-            <div class="flex flex-wrap items-start justify-between gap-5">
-                <div class="flex min-w-0 flex-1 items-start gap-5">
-                    <span
-                        class="flex size-14 shrink-0 items-center justify-center rounded-2xl bg-orange-50 text-xl font-bold text-orange-700"
-                        aria-hidden="true"
-                        >h.</span
-                    >
-                    <div class="min-w-0">
-                        <h2 id="humanitix-heading" class="text-lg font-semibold">Humanitix</h2>
-                        <p class="mt-2 text-sm text-slate-500">Read-only imports from your Humanitix host account.</p>
-                    </div>
-                </div>
-                <button v-if="canManage" class="workspace-secondary" type="button" @click="open()">
-                    <Plus class="size-4" />Connect Humanitix
-                </button>
-            </div>
-            <ProviderSetupGuide class="mt-5 max-w-2xl" provider="humanitix" />
-            <p v-if="!connections.some((c) => c.provider === 'humanitix')" class="mt-4 text-sm text-slate-500">
-                {{ canManage ? "No Humanitix accounts connected." : "Ask your workspace owner to connect Humanitix." }}
+        <header class="mb-8 max-w-2xl">
+            <h1 class="text-3xl font-semibold">Integrations</h1>
+            <p class="mt-2 text-slate-600">
+                Bring events in from the tools you already use. Imports are read-only, so nothing is changed at the source.
             </p>
-            <article
-                v-for="c in connections.filter(
-                    (c) => c.provider === 'humanitix',
-                )"
-                :key="c.id"
-                class="mt-6 rounded-xl border border-slate-200 p-5"
-            >
-                <div class="flex flex-wrap justify-between gap-3">
-                    <h3 class="font-semibold">{{ c.name }}</h3>
-                    <span
-                        class="rounded-full px-3 py-1 text-xs"
-                        :class="
-                            c.status === 'error'
-                                ? 'bg-red-50 text-red-700'
-                                : c.status === 'connected'
-                                  ? 'bg-emerald-50 text-emerald-800'
-                                  : 'bg-slate-100 text-slate-600'
-                        "
-                        >{{ labels[c.status] }}</span
-                    >
-                </div>
-                <p class="mt-2 text-xs text-slate-500">
-                    Import template:
-                    {{
-                        eventTemplates.find((t) => t.id === c.template_id)
-                            ?.name || "Created on next sync"
-                    }}
-                    · Last successful sync:
-                    {{
-                        c.last_synced_at
-                            ? new Date(c.last_synced_at).toLocaleString()
-                            : "Not synced yet"
-                    }}
-                </p>
-                <p
-                    v-if="c.last_error"
-                    role="alert"
-                    class="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-800"
-                >
-                    {{ c.last_error }}
-                </p>
-                <div
-                    v-if="canManage"
-                    class="mt-5 flex flex-wrap items-center gap-3"
-                >
-                    <button
-                        v-if="c.status !== 'disconnected'"
-                        class="workspace-secondary"
-                        :disabled="
-                            ['queued', 'syncing'].includes(c.status) ||
-                            action.processing
-                        "
-                        @click="action.post(route('integrations.sync', c.id))"
-                    >
-                        <RefreshCw class="size-4" />Sync now</button
-                    ><button
-                        class="text-xs font-medium text-emerald-700"
-                        @click="open(c)"
-                    >
-                        {{
-                            c.status === "disconnected"
-                                ? "Reconnect"
-                                : "Template, mapping and API key"
-                        }}</button
-                    ><button
-                        v-if="c.status !== 'disconnected'"
-                        class="ml-auto text-xs text-red-700"
-                        @click="disconnecting = c"
-                    >
-                        Disconnect
-                    </button>
-                </div>
-            </article>
-        </section>
-        <section class="workspace-panel mt-6 p-6 sm:p-8" aria-labelledby="google-calendar-heading">
-            <div class="flex flex-wrap items-start justify-between gap-5">
-                <div class="flex items-start gap-5">
-                    <span
-                        class="flex size-14 shrink-0 items-center justify-center rounded-2xl bg-blue-50 text-lg font-semibold text-blue-700"
-                        aria-hidden="true"
-                        >31</span
-                    >
-                    <div>
-                        <h2 id="google-calendar-heading" class="text-lg font-semibold">Google Calendar</h2>
-                        <p class="mt-2 text-sm text-slate-500">Read-only imports from selected Google calendars.</p>
-                    </div>
-                </div>
-                <a
-                    v-if="canManage && googleConfigured"
-                    :href="route('integrations.google.connect')"
-                    class="workspace-secondary"
-                    >Connect Google</a
-                >
-                <p v-else-if="!googleConfigured" class="text-xs text-slate-500">
-                    Google setup is needed on this installation.
-                </p>
+        </header>
+
+        <section aria-labelledby="connections-heading">
+            <h2 id="connections-heading" class="mb-3 text-lg font-semibold">Your connections</h2>
+            <div v-if="!listed.length" class="workspace-panel p-6 text-sm text-slate-600">
+                {{
+                    canManage
+                        ? "Nothing connected yet. Choose a source below to start importing events."
+                        : "Ask your workspace owner to connect Humanitix or Google Calendar."
+                }}
             </div>
-            <ProviderSetupGuide class="mt-5 max-w-2xl" provider="google_calendar" />
-            <article
-                v-for="c in connections.filter(
-                    (c) => c.provider === 'google_calendar',
-                )"
-                :key="c.id"
-                class="mt-6 rounded-xl border border-slate-200 p-5"
-            >
-                <div class="flex flex-wrap justify-between gap-3">
-                    <h3 class="font-semibold">{{ c.name }}</h3>
+            <ul v-else class="workspace-panel divide-y divide-slate-200">
+                <li v-for="c in listed" :key="c.id" class="flex flex-wrap items-start gap-4 p-5">
                     <span
-                        class="rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-600"
-                        >{{ labels[c.status] }}</span
+                        class="flex size-11 shrink-0 items-center justify-center rounded-xl"
+                        :class="sources[kind(c)]?.tile"
+                        aria-hidden="true"
                     >
-                </div>
-                <p class="mt-2 text-xs text-slate-500">
-                    {{
-                        c.settings?.calendars
-                            ?.map((calendar) => calendar.name)
-                            .join(", ") || "No calendars selected"
-                    }}
-                </p>
-                <p class="mt-2 text-xs text-slate-500">
-                    Import template:
-                    {{
-                        eventTemplates.find((t) => t.id === c.template_id)
-                            ?.name || "Created on next sync"
-                    }}
-                    · Last successful sync:
-                    {{
-                        c.last_synced_at
-                            ? new Date(c.last_synced_at).toLocaleString()
-                            : "Not synced yet"
-                    }}
-                </p>
-                <p
-                    v-if="c.last_error"
-                    role="alert"
-                    class="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-800"
-                >
-                    {{ c.last_error }}
-                </p>
-                <div
-                    v-if="canManage"
-                    class="mt-5 flex flex-wrap items-center gap-3"
-                >
-                    <a
-                        v-if="
-                            ['disconnected', 'reconnect_required'].includes(
-                                c.status,
-                            )
-                        "
-                        :href="
-                            route('integrations.google.connect', {
-                                connection: c.id,
-                            })
-                        "
-                        class="workspace-secondary"
-                        >Reconnect Google</a
-                    >
-                    <template v-else>
+                        <component :is="sources[kind(c)]?.icon" class="size-5" />
+                    </span>
+                    <div class="min-w-[12rem] flex-1">
+                        <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+                            <h3 class="break-words font-semibold">{{ c.name }}</h3>
+                            <span class="rounded-full px-2.5 py-0.5 text-xs font-medium" :class="status(c)[1]">{{ status(c)[0] }}</span>
+                        </div>
+                        <p class="mt-1 text-sm text-slate-600">
+                            {{ integrationGuides[kind(c)]?.label }}
+                            <template v-if="c.provider === 'google_calendar'">
+                                · {{ c.settings?.calendars?.map((calendar) => calendar.name).join(", ") || "No calendars selected" }}
+                            </template>
+                        </p>
+                        <p class="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-slate-500">
+                            <span v-if="colours[c.colour]" class="inline-flex items-center gap-1.5">
+                                <span class="size-2.5 rounded-full" :style="{ backgroundColor: colours[c.colour].hex }" aria-hidden="true"></span>
+                                {{ colours[c.colour].label }} events
+                                <span aria-hidden="true">·</span>
+                            </span>
+                            <span>{{ templateName(c) }}</span>
+                            <span aria-hidden="true">·</span>
+                            <span>{{ lastSynced(c) }}</span>
+                        </p>
+                        <p v-if="c.last_error" role="alert" class="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-800">
+                            {{ c.last_error }}
+                        </p>
+                    </div>
+                    <div v-if="canManage" class="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+                        <template v-if="c.provider === 'google_calendar' && ['disconnected', 'reconnect_required'].includes(c.status)">
+                            <a :href="route('integrations.google.connect', { connection: c.id })" class="workspace-secondary">Reconnect Google</a>
+                        </template>
+                        <template v-else>
+                            <button
+                                v-if="canSync(c)"
+                                type="button"
+                                class="workspace-secondary"
+                                :disabled="busy(c) || action.processing"
+                                @click="sync(c)"
+                            >
+                                <RefreshCw class="size-4" :class="{ 'animate-spin': c.status === 'syncing' }" aria-hidden="true" />Sync now
+                            </button>
+                            <a
+                                v-if="c.provider === 'google_calendar'"
+                                :href="route('integrations.google.edit', c.id)"
+                                class="workspace-secondary"
+                                ><Pencil class="size-4" aria-hidden="true" />{{ c.status === "needs_configuration" ? "Choose calendars" : "Edit" }}</a
+                            >
+                            <button v-else type="button" class="workspace-secondary" aria-haspopup="dialog" @click="edit(c)">
+                                <Pencil class="size-4" aria-hidden="true" />{{ c.status === "disconnected" ? "Reconnect" : "Edit" }}
+                            </button>
+                        </template>
                         <button
-                            class="workspace-secondary"
-                            :disabled="
-                                [
-                                    'queued',
-                                    'syncing',
-                                    'needs_configuration',
-                                ].includes(c.status) || action.processing
-                            "
-                            @click="
-                                action.post(route('integrations.sync', c.id))
-                            "
+                            v-if="c.status !== 'disconnected'"
+                            type="button"
+                            class="inline-flex items-center gap-1.5 rounded-lg px-3 py-2.5 text-sm font-medium text-red-700 hover:bg-red-50"
+                            @click="disconnecting = c"
                         >
-                            <RefreshCw class="size-4" />Sync now
+                            <Unplug class="size-4" aria-hidden="true" />Disconnect
                         </button>
-                        <a
-                            :href="route('integrations.google.edit', c.id)"
-                            class="text-xs font-medium text-emerald-700"
-                            >Calendars, template and mapping</a
-                        >
-                    </template>
-                    <button
-                        v-if="c.status !== 'disconnected'"
-                        class="ml-auto text-xs text-red-700"
-                        @click="disconnecting = c"
-                    >
-                        Disconnect
-                    </button>
-                </div>
-            </article>
+                    </div>
+                </li>
+            </ul>
         </section>
+
+        <section v-if="canManage" id="event-imports" class="mt-10 scroll-mt-6" aria-labelledby="add-source-heading">
+            <h2 id="add-source-heading" class="text-lg font-semibold">Add a source</h2>
+            <p class="mb-4 mt-1 text-sm text-slate-600">New events arrive as drafts, so you can check them before they are published.</p>
+            <div class="grid items-start gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                <article v-for="(source, key) in sources" :key="key" class="workspace-panel flex min-w-0 flex-col p-5">
+                    <div class="flex items-center gap-3">
+                        <span class="flex size-10 shrink-0 items-center justify-center rounded-xl" :class="source.tile" aria-hidden="true">
+                            <component :is="source.icon" class="size-5" />
+                        </span>
+                        <h3 class="font-semibold">{{ integrationGuides[key].label }}</h3>
+                    </div>
+                    <p class="mt-3 text-sm leading-6 text-slate-600">{{ integrationGuides[key].text }}</p>
+                    <div class="mt-4">
+                        <template v-if="key === 'google_calendar'">
+                            <a v-if="googleConfigured" :href="route('integrations.google.connect')" class="workspace-secondary"><Plus class="size-4" aria-hidden="true" />Connect Google</a>
+                            <p v-else class="text-sm text-slate-500">Google setup is needed on this installation.</p>
+                        </template>
+                        <button v-else-if="key === 'humanitix'" type="button" class="workspace-secondary" aria-haspopup="dialog" @click="openHumanitix()">
+                            <Plus class="size-4" aria-hidden="true" />Connect Humanitix
+                        </button>
+                        <button v-else type="button" class="workspace-secondary" aria-haspopup="dialog" @click="inbound.open(key)">
+                            <Plus v-if="key !== 'csv'" class="size-4" aria-hidden="true" />{{ key === "csv" ? "Choose file" : "Add connection" }}
+                        </button>
+                    </div>
+                    <ProviderSetupGuide class="mt-4" :provider="key" />
+                </article>
+            </div>
+            <div class="mt-4">
+                <WebsiteEventImport :event-templates="eventTemplates" :field-templates="fieldTemplates" />
+            </div>
+        </section>
+
         <InboundImports
             v-if="canManage"
-            :connections="connections.filter((c) => ['ics', 'wordpress', 'eventbrite'].includes(c.provider))"
+            ref="inbound"
             :event-templates="eventTemplates"
             :field-templates="fieldTemplates"
             :starter-templates="starterTemplates"
+            :colours="colours"
         />
-        <Modal :show="showForm" max-width="2xl" @close="close"
-            ><form class="bg-white" @submit.prevent="save">
-                <div class="flex justify-between border-b p-6">
-                    <h2 class="text-lg font-semibold">
-                        {{
-                            selected
-                                ? "Update Humanitix connection"
-                                : "Connect Humanitix"
-                        }}
-                    </h2>
+        <Modal :show="showForm" max-width="2xl" :closeable="!form.processing" @close="close"
+            ><form class="bg-white" aria-labelledby="humanitix-form-heading" @submit.prevent="save">
+                <div class="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-4 sm:px-7">
+                    <div>
+                        <h2 id="humanitix-form-heading" class="text-lg font-semibold">
+                            {{ selected ? "Edit Humanitix" : "Connect Humanitix" }}
+                        </h2>
+                        <p class="mt-1 text-sm text-slate-600">Imports are read-only. New events arrive as drafts.</p>
+                    </div>
                     <button
                         type="button"
-                        aria-label="Close connection form"
+                        class="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                        aria-label="Close"
                         @click="close"
                     >
-                        <X class="size-5 text-slate-400" />
+                        <X class="size-5" />
                     </button>
                 </div>
-                <div class="max-h-[65vh] space-y-5 overflow-y-auto p-6">
+                <div class="max-h-[65vh] space-y-5 overflow-y-auto px-5 py-5 sm:px-7">
                     <div>
                         <label for="connection-name" class="workspace-label"
                             >Connection name</label
@@ -362,9 +322,8 @@ const save = () =>
                             class="workspace-input"
                         />
                         <p class="mt-2 text-xs leading-5 text-slate-500">
-                            EventJunction only uses GET requests to Humanitix. Leave
-                            the key blank to keep the current key when changing
-                            the template or mapping.
+                            EventJunction only reads from Humanitix.
+                            <template v-if="selected">Leave the key blank to keep the current one.</template>
                         </p>
                     </div>
                     <div>
@@ -399,11 +358,11 @@ const save = () =>
                             }}, filled in from Humanitix.
                         </p>
                         <p class="mt-2 text-xs text-slate-500">
-                            Built-in title, dates, timezone, status and location
-                            are imported automatically. Map additional template
-                            fields below. New mapping also applies to previously
-                            imported records on the next sync, preserving local
-                            overrides.
+                            Title, dates, timezone, status and location are
+                            imported automatically. Map any other template
+                            fields below. Mapping changes also apply to events
+                            already imported on the next sync, keeping your
+                            local edits.
                         </p>
                     </div>
                     <fieldset v-if="mappingFields.length" class="space-y-3">
@@ -436,6 +395,7 @@ const save = () =>
                             </select>
                         </div>
                     </fieldset>
+                    <ColourPicker v-model="form.colour" :colours="colours" name="humanitix-colour" />
                     <p
                         v-for="(error, key) in form.errors"
                         :key="key"
@@ -445,10 +405,11 @@ const save = () =>
                         {{ error }}
                     </p>
                 </div>
-                <div class="flex justify-end gap-3 border-t bg-slate-50 p-5">
+                <div class="flex justify-end gap-3 border-t border-slate-200 bg-slate-50 px-5 py-4 sm:px-7">
                     <button
                         type="button"
                         class="workspace-secondary"
+                        :disabled="form.processing"
                         @click="close"
                     >
                         Cancel</button
@@ -463,10 +424,10 @@ const save = () =>
         ><ConfirmationModal
             :show="!!disconnecting"
             @close="disconnecting = null"
-            ><template #title>Disconnect Humanitix?</template
+            ><template #title>Disconnect {{ disconnecting?.name }}?</template
             ><template #content
                 >Syncing will stop and the saved credentials will be removed.
-                Previously imported events stay in EventJunction.</template
+                Events already imported stay in EventJunction.</template
             ><template #footer
                 ><button
                     class="workspace-secondary"

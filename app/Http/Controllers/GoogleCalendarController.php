@@ -110,7 +110,7 @@ class GoogleCalendarController extends Controller
             return to_route('integrations.index')->with('error', $error->getMessage());
         }
 
-        return Inertia::render('Integrations/GoogleCalendar', ['connection' => $record, 'calendars' => $calendars, 'eventTemplates' => EventTemplate::where('source', 'eventnest')->orderBy('name')->get(), 'fieldTemplates' => FieldTemplate::orderBy('label')->get(), 'sourceFields' => SourceTemplates::DEFINITIONS['google_calendar']]);
+        return Inertia::render('Integrations/GoogleCalendar', ['connection' => $record, 'calendars' => $calendars, 'eventTemplates' => EventTemplate::where('source', 'eventnest')->orderBy('name')->get(), 'fieldTemplates' => FieldTemplate::orderBy('label')->get(), 'sourceFields' => SourceTemplates::DEFINITIONS['google_calendar'], 'colours' => ProviderConnection::COLOURS]);
     }
 
     public function update(Request $request, int $connection, GoogleCalendarClient $client)
@@ -118,7 +118,7 @@ class GoogleCalendarController extends Controller
         $this->owner($request);
         $record = $this->connection($connection);
         abort_if(in_array($record->status, ['disconnected', 'reconnect_required']), 422, 'Reconnect this Google account first.');
-        $data = $request->validate(['name' => ['required', 'string', 'max:255'], 'calendars' => ['required', 'array', 'min:1', 'max:10'], 'calendars.*' => ['required', 'string', 'max:1024', 'distinct'], 'template_id' => ['nullable', Rule::exists('event_templates', 'id')->where('source', 'eventnest')->whereNull('deleted_at')], 'field_mapping' => ['nullable', 'array'], 'field_mapping.*' => ['nullable', Rule::in(SourceTemplates::sources('google_calendar'))]]);
+        $data = $request->validate(['name' => ['required', 'string', 'max:255'], 'calendars' => ['required', 'array', 'min:1', 'max:10'], 'calendars.*' => ['required', 'string', 'max:1024', 'distinct'], 'template_id' => ['nullable', Rule::exists('event_templates', 'id')->where('source', 'eventnest')->whereNull('deleted_at')], 'field_mapping' => ['nullable', 'array'], 'field_mapping.*' => ['nullable', Rule::in(SourceTemplates::sources('google_calendar'))], 'colour' => ProviderConnection::colourRules()]);
         $template = ! empty($data['template_id']) ? EventTemplate::findOrFail($data['template_id']) : null;
         $keys = FieldTemplate::whereIn('id', $template?->fields ?? [])->pluck('field_id')->all();
         if (array_diff(array_keys($data['field_mapping'] ?? []), $keys)) {
@@ -136,6 +136,9 @@ class GoogleCalendarController extends Controller
             $active = ProviderConnection::whereKey($record->id)->lockForUpdate()->firstOrFail();
             abort_if(in_array($active->status, ['disconnected', 'reconnect_required']), 422, 'Reconnect this account first.');
             $active->fill(['name' => $data['name'], 'settings' => array_replace($active->settings ?? [], ['revision' => (string) Str::uuid(), 'calendars' => $available->only($data['calendars'])->values()->all()]), 'status' => 'queued', 'last_error' => null]);
+            if (array_key_exists('colour', $data)) {
+                $active->colour = $data['colour'];
+            }
             if (empty($data['template_id'])) {
                 app(SourceTemplates::class)->assign($active);
             } else {

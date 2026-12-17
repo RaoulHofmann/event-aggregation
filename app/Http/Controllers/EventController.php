@@ -9,6 +9,7 @@ use Illuminate\Http\Resources\Json\JsonResource;
 use App\Models\Event;
 use App\Models\EventTemplate;
 use App\Models\FieldTemplate;
+use App\Models\ProviderConnection;
 use App\Models\WorkspaceImage;
 use App\Services\EventOccurrences;
 use Carbon\CarbonImmutable;
@@ -62,7 +63,7 @@ class EventController extends Controller
             'starts_at' => $event->starts_at?->toIso8601String(), 'ends_at' => $event->ends_at?->toIso8601String(),
             'start_date' => null, 'end_date' => null, 'timezone' => $event->timezone ?: 'UTC', 'all_day' => (bool) $event->all_day,
             'source' => $event->source, 'status' => $event->status, 'template_id' => $event->template_id, 'recurring' => (bool) $event->recurrence,
-            'image_url' => $event->publishedCoverUrl($workspace), 'custom_fields' => $event->event_data, 'location' => $event->location,
+            'image_url' => $event->publishedCoverUrl($workspace), 'colour' => ProviderConnection::COLOURS[ProviderConnection::find($event->provider_connection_id)?->colour]['hex'] ?? null, 'custom_fields' => $event->event_data, 'location' => $event->location,
             'description' => $event->description, 'source_url' => $event->source_url,
         ];
     }

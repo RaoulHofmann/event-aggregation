@@ -2,18 +2,19 @@
 import { computed, nextTick, ref } from "vue";
 import { useForm } from "@inertiajs/vue3";
 import axios from "axios";
-import ProviderSetupGuide from "@/Components/ProviderSetupGuide.vue";
+import { X } from "lucide-vue-next";
 import { integrationGuides } from "@/Lib/integrationGuides";
 import ImportTemplateFields from "@/Components/ImportTemplateFields.vue";
-import WebsiteEventImport from "@/Components/WebsiteEventImport.vue";
+import ColourPicker from "@/Components/ColourPicker.vue";
 import Modal from "@/Components/Modal.vue";
 import { importTimezones, localTimezone } from "@/Lib/importTimezones";
 
+// The setup and edit form for calendar feeds, Trumba, CSV, WordPress and Eventbrite. The page opens it with open().
 const props = defineProps({
-    connections: Array,
     eventTemplates: Array,
     fieldTemplates: Array,
     starterTemplates: Object,
+    colours: { type: Object, default: () => ({}) },
 });
 
 const providers = {
@@ -23,18 +24,9 @@ const providers = {
     wordpress: integrationGuides.wordpress,
     eventbrite: integrationGuides.eventbrite,
 };
-const statusMessages = {
-    connected: "Connected",
-    queued: "Queued",
-    syncing: "Importing",
-    reconnect_required: "Reconnect required",
-    error: "Import failed",
-    disconnected: "Disconnected",
-};
 // Presets are calendar feeds whose address is built from a short identifier.
 const presets = { trumba: "ics" };
 const backend = (key) => presets[key] ?? key;
-const kind = (connection) => connection.settings?.preset ?? connection.provider;
 const editing = ref(null);
 const settingsHeading = ref(null);
 const provider = ref(null);
@@ -50,13 +42,13 @@ const form = useForm({
     organization_id: "",
     template_id: "",
     field_mapping: {},
+    colour: null,
     file: null,
 });
 const zones = computed(() => importTimezones(form.timezone));
 const sourceFields = computed(() => props.starterTemplates[backend(provider.value)] ?? {});
 const canCreateTemplate = computed(() => Object.keys(sourceFields.value).length > 0
     && !props.eventTemplates.some((template) => template.id === editing.value?.settings?.starter_template_id));
-const action = useForm({});
 const starterTemplateId = (existing) => {
     const id = existing?.settings?.starter_template_id;
     return props.eventTemplates.some((template) => template.id === id) ? id : "";
@@ -76,6 +68,7 @@ async function open(key, existing = null) {
         form.organization_id = existing.settings?.organization_id || "";
         form.template_id = existing.template_id || starterTemplateId(existing);
         form.field_mapping = { ...(existing.field_mapping || {}) };
+        form.colour = existing.colour || null;
     } else if (key !== "csv") {
         form.name = providers[key].label;
     }
@@ -92,8 +85,9 @@ function close() {
 
 function submit() {
     const preset = presets[provider.value] && !editing.value ? { preset: provider.value } : {};
-    form.transform((data) => ({
+    form.transform(({ colour, ...data }) => ({
         ...data,
+        ...(provider.value === "csv" ? {} : { colour }),
         ...preset,
         ...(data.template_id === "new" ? { template_id: null, create_template: true } : {}),
     }));
@@ -127,34 +121,20 @@ async function inspectCsv() {
     }
 }
 
-function disconnect(connection) {
-    if (window.confirm(`Disconnect ${connection.name}? Previously imported events stay in EventJunction.`)) {
-        action.delete(route("integrations.destroy", connection.id), { preserveScroll: true });
-    }
-}
+defineExpose({ open });
 </script>
 
 <template>
-    <section id="event-imports" class="mt-6 scroll-mt-6" aria-label="Event imports">
-        <div class="grid items-start gap-4 sm:grid-cols-2">
-            <WebsiteEventImport :event-templates="eventTemplates" :field-templates="fieldTemplates" />
-            <article v-for="(info, key) in providers" :key="key" class="workspace-panel flex min-w-0 flex-col items-start p-5">
-                <h2 class="text-lg font-semibold">{{ info.label }}</h2>
-                <p class="mb-4 mt-2 text-sm leading-6 text-slate-600">{{ info.text }}</p>
-                <button class="workspace-secondary" type="button" :aria-haspopup="'dialog'" @click="open(key)">
-                    {{ key === 'csv' ? 'Choose file' : 'Add connection' }}
-                </button>
-                <ProviderSetupGuide class="mt-4" :provider="key" />
-            </article>
-        </div>
-
-        <Modal :show="showForm" max-width="2xl" :closeable="!form.processing && !previewing" @close="close">
-        <section v-if="provider" id="import-settings" class="space-y-5 p-5 sm:p-7" aria-labelledby="import-settings-heading">
-            <div class="flex flex-wrap items-start justify-between gap-3">
-                <h2 id="import-settings-heading" ref="settingsHeading" tabindex="-1" class="text-xl font-semibold">{{ editing ? 'Edit' : 'Set up' }} {{ providers[provider].label }}</h2>
-                <button type="button" class="workspace-secondary" :disabled="form.processing || previewing" @click="close">Cancel</button>
+    <Modal :show="showForm" max-width="2xl" :closeable="!form.processing && !previewing" @close="close">
+        <form v-if="provider" id="import-settings" class="bg-white" aria-labelledby="import-settings-heading" @submit.prevent="submit">
+            <div class="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-4 sm:px-7">
+                <div>
+                    <h2 id="import-settings-heading" ref="settingsHeading" tabindex="-1" class="text-lg font-semibold focus:outline-none">{{ editing ? 'Edit' : 'Set up' }} {{ providers[provider].label }}</h2>
+                    <p class="mt-1 text-sm text-slate-600">{{ provider === 'csv' ? 'Rows are imported as draft events.' : 'Imports are read-only. New events arrive as drafts.' }}</p>
+                </div>
+                <button type="button" class="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600" aria-label="Close" :disabled="form.processing || previewing" @click="close"><X class="size-5" /></button>
             </div>
-            <form class="space-y-4" @submit.prevent="submit">
+            <div class="max-h-[65vh] space-y-5 overflow-y-auto px-5 py-5 sm:px-7">
                 <label v-if="provider !== 'csv'" class="block font-medium">
                     Connection name
                     <input v-model="form.name" maxlength="255" required class="workspace-input mt-1 block w-full" />
@@ -199,6 +179,7 @@ function disconnect(connection) {
                     :can-create-template="canCreateTemplate"
                     :require-template="provider !== 'csv'"
                 />
+                <ColourPicker v-if="provider !== 'csv'" v-model="form.colour" :colours="colours" name="import-colour" />
 
                 <p v-for="(message, key) in form.errors" :key="key" role="alert" class="text-sm text-red-700">{{ message }}</p>
                 <p v-if="previewError" role="alert" class="text-sm text-red-700">{{ previewError }}</p>
@@ -214,33 +195,14 @@ function disconnect(connection) {
                         </li>
                     </ul>
                 </div>
-                <div class="flex flex-wrap gap-2">
-                    <button v-if="provider === 'csv'" type="button" class="workspace-secondary" :disabled="!form.file || previewing || form.processing" @click="inspectCsv">{{ previewing ? 'Checking file…' : 'Preview CSV' }}</button>
-                    <button type="submit" class="workspace-primary" :disabled="form.processing || (provider === 'csv' && (!preview?.count || preview.errors.length))">
-                        {{ provider === 'csv' ? 'Import drafts' : 'Save and queue import' }}
-                    </button>
-                </div>
-            </form>
-        </section>
-        </Modal>
-
-        <section v-if="connections.length" class="mt-6 space-y-3" aria-labelledby="import-connections-heading">
-            <h2 id="import-connections-heading" class="text-xl font-semibold">Connected imports</h2>
-            <article v-for="connection in connections" :key="connection.id" class="workspace-panel p-5">
-                <div class="flex flex-wrap items-start justify-between gap-3">
-                    <div class="min-w-0">
-                        <h3 class="break-words font-semibold">{{ connection.name }}</h3>
-                        <p class="text-sm text-slate-600">{{ providers[kind(connection)].label }} · {{ statusMessages[connection.status] ?? connection.status }}</p>
-                    </div>
-                    <div class="flex flex-wrap items-center gap-2">
-                        <button class="workspace-secondary" type="button" @click="open(kind(connection), connection)">Edit connection</button>
-                        <button v-if="!['disconnected', 'reconnect_required'].includes(connection.status)" :disabled="action.processing || ['queued', 'syncing'].includes(connection.status)" class="workspace-secondary" type="button" @click="action.post(route('integrations.sync', connection.id), { preserveScroll: true })">Sync now</button>
-                        <button v-if="connection.status !== 'disconnected'" :disabled="action.processing" class="workspace-secondary" type="button" @click="disconnect(connection)">Disconnect</button>
-                    </div>
-                </div>
-                <p v-if="connection.last_synced_at" class="mt-3 text-xs text-slate-600">Last imported {{ new Date(connection.last_synced_at).toLocaleString() }}</p>
-                <p v-if="connection.last_error" class="mt-2 text-sm text-red-700">{{ connection.last_error }}</p>
-            </article>
-        </section>
-    </section>
+            </div>
+            <div class="flex flex-wrap justify-end gap-3 border-t border-slate-200 bg-slate-50 px-5 py-4 sm:px-7">
+                <button type="button" class="workspace-secondary" :disabled="form.processing || previewing" @click="close">Cancel</button>
+                <button v-if="provider === 'csv'" type="button" class="workspace-secondary" :disabled="!form.file || previewing || form.processing" @click="inspectCsv">{{ previewing ? 'Checking file…' : 'Preview CSV' }}</button>
+                <button type="submit" class="workspace-primary" :disabled="form.processing || (provider === 'csv' && (!preview?.count || preview.errors.length))">
+                    {{ form.processing ? 'Saving…' : provider === 'csv' ? 'Import drafts' : 'Save and queue import' }}
+                </button>
+            </div>
+        </form>
+    </Modal>
 </template>

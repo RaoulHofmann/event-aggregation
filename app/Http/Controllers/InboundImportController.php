@@ -66,6 +66,7 @@ class InboundImportController extends Controller
         }
         $sourceFields = SourceTemplates::DEFINITIONS[$provider] ?? [];
         $rules['create_template'] = $sourceFields ? ['sometimes', 'boolean'] : ['prohibited'];
+        $rules['colour'] = ProviderConnection::colourRules();
         $data = $options->validate($request, $rules, array_keys($sourceFields));
         $secret = $data[$key] ?? null;
         $preset = $record ? ($record->settings['preset'] ?? null) : ($data['preset'] ?? null);
@@ -116,7 +117,11 @@ class InboundImportController extends Controller
                 ]) + $starter,
                 'status' => 'queued',
                 'last_error' => null,
-            ])->save();
+            ]);
+            if (array_key_exists('colour', $data)) {
+                $active->colour = $data['colour'];
+            }
+            $active->save();
 
             return $active;
         });

@@ -31,6 +31,7 @@ class IntegrationController extends Controller
             'fieldTemplates' => FieldTemplate::orderBy('label')->get(),
             'starterTemplates' => $canManage ? SourceTemplates::DEFINITIONS : [],
             'canManage' => $canManage,
+            'colours' => ProviderConnection::COLOURS,
         ]);
     }
 
@@ -41,7 +42,7 @@ class IntegrationController extends Controller
 
     private function credentials(Request $request, bool $updating = false): array
     {
-        $data = $request->validate(['name' => ['required', 'string', 'max:255'], 'api_key' => [$updating ? 'nullable' : 'required', 'string', 'max:2048'], 'template_id' => ['nullable', Rule::exists('event_templates', 'id')->where('source', 'eventnest')->whereNull('deleted_at')], 'field_mapping' => ['nullable', 'array'], 'field_mapping.*' => ['nullable', Rule::in(SourceTemplates::sources('humanitix'))]]);
+        $data = $request->validate(['name' => ['required', 'string', 'max:255'], 'api_key' => [$updating ? 'nullable' : 'required', 'string', 'max:2048'], 'template_id' => ['nullable', Rule::exists('event_templates', 'id')->where('source', 'eventnest')->whereNull('deleted_at')], 'field_mapping' => ['nullable', 'array'], 'field_mapping.*' => ['nullable', Rule::in(SourceTemplates::sources('humanitix'))], 'colour' => ProviderConnection::colourRules()]);
         $template = ! empty($data['template_id']) ? EventTemplate::findOrFail($data['template_id']) : null;
         $keys = FieldTemplate::whereIn('id', $template?->fields ?? [])->pluck('field_id')->all();
         if (array_diff(array_keys($data['field_mapping'] ?? []), $keys)) {
@@ -66,7 +67,7 @@ class IntegrationController extends Controller
         $this->owner($request);
         $v = $this->credentials($request);
         $record = DB::transaction(function () use ($v) {
-            $record = new ProviderConnection(['provider' => 'humanitix', 'name' => $v['name'], 'credentials' => ['api_key' => $v['api_key']], 'status' => 'queued']);
+            $record = new ProviderConnection(['provider' => 'humanitix', 'name' => $v['name'], 'credentials' => ['api_key' => $v['api_key']], 'status' => 'queued', 'colour' => $v['colour'] ?? null]);
             $this->template($record, $v);
             $record->save();
 
@@ -87,6 +88,9 @@ class IntegrationController extends Controller
         DB::transaction(function () use ($record, $v) {
             $active = ProviderConnection::whereKey($record->id)->lockForUpdate()->firstOrFail();
             $active->fill(['name' => $v['name'], 'credentials' => ! empty($v['api_key']) ? ['api_key' => $v['api_key']] : $active->credentials, 'status' => 'queued', 'last_error' => null]);
+            if (array_key_exists('colour', $v)) {
+                $active->colour = $v['colour'];
+            }
             $this->template($active, $v);
             $active->save();
         });

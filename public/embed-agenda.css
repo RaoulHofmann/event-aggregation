@@ -237,3 +237,25 @@ footer a { color: var(--muted); }
     .day ul { flex: 1; min-width: 0; }
     .day ul a { -webkit-line-clamp: 3; padding: 4px 7px; font-size: 13px; }
 }
+/* Colours chosen for the integration that imported an event. */
+.colour-emerald { --event: #059669; }
+.colour-teal { --event: #0d9488; }
+.colour-sky { --event: #0284c7; }
+.colour-indigo { --event: #4f46e5; }
+.colour-violet { --event: #7c3aed; }
+.colour-rose { --event: #e11d48; }
+.colour-orange { --event: #ea580c; }
+.colour-amber { --event: #b45309; }
+.colour-slate { --event: #475569; }
+.theme-ink .colour-emerald { --event: #34d399; }
+.theme-ink .colour-teal { --event: #2dd4bf; }
+.theme-ink .colour-sky { --event: #38bdf8; }
+.theme-ink .colour-indigo { --event: #818cf8; }
+.theme-ink .colour-violet { --event: #a78bfa; }
+.theme-ink .colour-rose { --event: #fb7185; }
+.theme-ink .colour-orange { --event: #fb923c; }
+.theme-ink .colour-amber { --event: #fbbf24; }
+.theme-ink .colour-slate { --event: #cbd5e1; }
+li.has-colour { border-left: 4px solid var(--event); padding-left: 8px; }
+.compact li.has-colour { padding-left: 6px; }
+.day ul a.has-colour { border-left: 3px solid var(--event); padding-left: 4px; }

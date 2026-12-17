@@ -115,6 +115,7 @@ use OpenApi\Attributes as OA;
             new OA\Property(property: 'occurrence_date', type: 'string', format: 'date'),
             new OA\Property(property: 'title', type: 'string'),
             new OA\Property(property: 'image_url', description: 'Public cover image URL for a published event with an uploaded cover.', type: 'string', format: 'uri', nullable: true),
+            new OA\Property(property: 'colour', description: 'Hex colour chosen for the integration that imported the event, or null.', type: 'string', nullable: true, example: '#0284c7'),
             new OA\Property(property: 'starts_at', type: 'string', format: 'date-time'),
             new OA\Property(property: 'ends_at', type: 'string', format: 'date-time'),
             new OA\Property(property: 'start_date', type: 'string', format: 'date'),
