@@ -6,6 +6,7 @@ import ProviderSetupGuide from "@/Components/ProviderSetupGuide.vue";
 import { integrationGuides } from "@/Lib/integrationGuides";
 import ImportTemplateFields from "@/Components/ImportTemplateFields.vue";
 import WebsiteEventImport from "@/Components/WebsiteEventImport.vue";
+import Modal from "@/Components/Modal.vue";
 import { importTimezones, localTimezone } from "@/Lib/importTimezones";
 
 const props = defineProps({
@@ -37,6 +38,7 @@ const kind = (connection) => connection.settings?.preset ?? connection.provider;
 const editing = ref(null);
 const settingsHeading = ref(null);
 const provider = ref(null);
+const showForm = ref(false);
 const preview = ref(null);
 const previewError = ref("");
 const previewing = ref(false);
@@ -67,6 +69,7 @@ async function open(key, existing = null) {
     previewError.value = "";
     editing.value = existing;
     provider.value = key;
+    showForm.value = true;
     if (existing) {
         form.name = existing.name;
         form.timezone = existing.settings?.timezone || localTimezone;
@@ -81,9 +84,10 @@ async function open(key, existing = null) {
 }
 
 function close() {
+    if (form.processing || previewing.value) return;
+    showForm.value = false;
     form.reset();
     form.clearErrors();
-    provider.value = null;
 }
 
 function submit() {
@@ -137,14 +141,15 @@ function disconnect(connection) {
             <article v-for="(info, key) in providers" :key="key" class="workspace-panel flex min-w-0 flex-col items-start p-5">
                 <h2 class="text-lg font-semibold">{{ info.label }}</h2>
                 <p class="mb-4 mt-2 text-sm leading-6 text-slate-600">{{ info.text }}</p>
-                <button class="workspace-secondary" type="button" :aria-expanded="provider === key" aria-controls="import-settings" @click="open(key)">
+                <button class="workspace-secondary" type="button" :aria-haspopup="'dialog'" @click="open(key)">
                     {{ key === 'csv' ? 'Choose file' : 'Add connection' }}
                 </button>
                 <ProviderSetupGuide class="mt-4" :provider="key" />
             </article>
         </div>
 
-        <section v-if="provider" id="import-settings" class="workspace-panel mt-6 max-w-3xl space-y-5 p-5 sm:p-7" aria-labelledby="import-settings-heading">
+        <Modal :show="showForm" max-width="2xl" :closeable="!form.processing && !previewing" @close="close">
+        <section v-if="provider" id="import-settings" class="space-y-5 p-5 sm:p-7" aria-labelledby="import-settings-heading">
             <div class="flex flex-wrap items-start justify-between gap-3">
                 <h2 id="import-settings-heading" ref="settingsHeading" tabindex="-1" class="text-xl font-semibold">{{ editing ? 'Edit' : 'Set up' }} {{ providers[provider].label }}</h2>
                 <button type="button" class="workspace-secondary" :disabled="form.processing || previewing" @click="close">Cancel</button>
@@ -217,6 +222,7 @@ function disconnect(connection) {
                 </div>
             </form>
         </section>
+        </Modal>
 
         <section v-if="connections.length" class="mt-6 space-y-3" aria-labelledby="import-connections-heading">
             <h2 id="import-connections-heading" class="text-xl font-semibold">Connected imports</h2>
