@@ -69,6 +69,8 @@ class InboundImportsTest extends TestCase
         $this->assertSame('2026-11-21T16:00:00+00:00', $byTitle['Open day']->fields['starts_at']);
         $this->assertSame('2026-11-22T16:00:00+00:00', $byTitle['Open day']->fields['ends_at']);
         $this->assertTrue($byTitle['Open day']->fields['all_day']);
+        $this->assertSame('workshop@example.test', $byTitle['Rescheduled workshop']->metadata['series_uid']);
+        $this->assertArrayNotHasKey('series_uid', $byTitle['Open day']->metadata);
 
         $moved = app(IcalendarEvents::class)->read(str_replace('20261127T120000', '20261127T123000', $this->feed()), 'Australia/Perth');
         $this->assertSame(collect($events)->pluck('key')->all(), collect($moved)->pluck('key')->all());
@@ -500,5 +502,44 @@ class InboundImportsTest extends TestCase
         $event = Event::firstOrFail();
         $this->assertSame($template->id, $event->template_id);
         $this->assertEquals([$mapping['source_url'] => 'https://club.example.test/night', $mapping['calendar'] => 'Club events'], $event->event_data);
+    }
+
+    public function test_events_api_groups_imported_repeats_by_feed_series(): void
+    {
+        [$owner, $team] = $this->workspace();
+        Queue::fake();
+        $this->app->instance(PublicFeedClient::class, new class extends PublicFeedClient
+        {
+            protected function addresses(string $host): array
+            {
+                return ['93.184.216.34'];
+            }
+        });
+        Http::fake(['https://public.test/feed.ics' => Http::response($this->feed(), 200, ['Content-Type' => 'text/calendar'])]);
+        $this->actingAs($owner)->post('/integrations/imports/ics', ['name' => 'Garden', 'timezone' => 'Australia/Perth', 'feed_url' => 'https://public.test/feed.ics'])
+            ->assertRedirect()->assertSessionHasNoErrors();
+        $this->setSchema($team->schema_name);
+        $connection = ProviderConnection::firstOrFail();
+        DB::select("SELECT set_config('search_path', 'public', false)");
+        (new SyncInboundEvents($team->id, $connection->id))->handle(app(ImportWriter::class));
+
+        $this->getJson('/api/v1/events?status=draft')->assertOk()->assertJsonCount(3, 'data');
+        $grouped = $this->getJson('/api/v1/events?status=draft&group=series')->assertOk()
+            ->assertJsonCount(2, 'data')->assertJsonPath('meta.total', 2)
+            ->assertJsonPath('data.0.series_id', $connection->id.':workshop@example.test')
+            ->assertJsonPath('data.0.recurring', true)
+            ->assertJsonPath('data.0.occurrence_count', 2)
+            ->assertJsonPath('data.0.event.title', 'Garden workshop')
+            ->assertJsonPath('data.0.occurrences.1.title', 'Rescheduled workshop')
+            ->assertJsonPath('data.0.occurrences.1.starts_at', '2026-11-27T04:00:00+00:00')
+            ->assertJsonPath('data.1.recurring', false)
+            ->assertJsonPath('data.1.event.title', 'Open day')
+            ->assertJsonPath('data.1.occurrence_count', 1);
+        $this->assertSame('event:'.$grouped->json('data.1.event.id'), $grouped->json('data.1.series_id'));
+        $this->getJson('/api/v1/events?status=draft&group=series&starts_after=2026-11-25T00:00:00Z')->assertOk()
+            ->assertJsonCount(1, 'data')->assertJsonPath('data.0.occurrence_count', 1)
+            ->assertJsonPath('data.0.occurrences.0.title', 'Rescheduled workshop');
+        $this->getJson('/api/v1/events?group=series')->assertOk()->assertJsonCount(0, 'data');
+        $this->getJson('/api/v1/events?group=template')->assertUnprocessable()->assertJsonValidationErrors('group');
     }
 }

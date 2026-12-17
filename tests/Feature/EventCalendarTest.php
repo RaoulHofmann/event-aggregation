@@ -124,6 +124,49 @@ class EventCalendarTest extends TestCase
         $this->getJson('/api/v1/occurrences?from=2027-03-01&to=2027-04-01')->assertJsonCount(0, 'data');
     }
 
+    public function test_occurrence_api_defaults_its_window_and_reads_unencoded_offsets(): void
+    {
+        $this->workspace();
+        $this->travelTo(Date::parse('2027-03-05T12:00:00Z'));
+        $this->series();
+        DB::select("SELECT set_config('search_path','public',false)");
+        $this->getJson('/api/v1/occurrences')->assertOk()->assertJsonCount(3, 'data');
+        $this->getJson('/api/v1/occurrences?from=2027-03-10')->assertOk()->assertJsonCount(2, 'data');
+        // "+" in an unencoded query string arrives as a space.
+        $this->getJson('/api/v1/occurrences?from=2027-03-10T00:00:00+08:00&to=2027-04-01T00:00:00+08:00')->assertOk()->assertJsonCount(2, 'data');
+        $this->getJson('/api/v1/occurrences?from=2027-03-10T00:00:00%2B08:00&to=2027-04-01T00:00:00%2B08:00')->assertOk()->assertJsonCount(2, 'data');
+        $this->getJson('/api/v1/occurrences?from=2027-03-10&to=2027-03-10')->assertUnprocessable()->assertJsonValidationErrors('to');
+        $this->getJson('/api/v1/occurrences?from=soon')->assertUnprocessable()->assertJsonValidationErrors('from');
+    }
+
+    public function test_events_api_groups_a_native_series_with_its_occurrences(): void
+    {
+        $this->workspace();
+        $series = $this->series(['status' => 'published']);
+        $single = $this->series(['title' => 'Launch', 'status' => 'published', 'recurrence' => null, 'starts_at' => Date::parse('2027-03-10T09:00Z'), 'ends_at' => Date::parse('2027-03-10T10:00Z')]);
+        $this->series(['title' => 'Draft series', 'status' => 'draft']);
+        DB::table('event_exceptions')->insert(['event_id' => $series->id, 'occurrence_date' => '2027-03-14', 'cancelled' => true, 'created_at' => now(), 'updated_at' => now()]);
+        DB::select("SELECT set_config('search_path','public',false)");
+
+        $this->getJson('/api/v1/events?group=series')->assertOk()->assertJsonCount(2, 'data')
+            ->assertJsonPath('data.0.series_id', 'event:'.$series->id)
+            ->assertJsonPath('data.0.recurring', true)
+            ->assertJsonPath('data.0.event.recurrence.frequency', 'weekly')
+            ->assertJsonPath('data.0.occurrence_count', 2)
+            ->assertJsonPath('data.0.occurrences.0.id', $series->id.'@2027-03-07')
+            ->assertJsonPath('data.0.occurrences.1.id', $series->id.'@2027-03-21')
+            ->assertJsonPath('data.1.series_id', 'event:'.$single->id)
+            ->assertJsonPath('data.1.recurring', false)
+            ->assertJsonPath('data.1.occurrences.0.starts_at', '2027-03-10T09:00:00+00:00');
+        // A series that started earlier still matches while it has later dates.
+        $this->getJson('/api/v1/events?group=series&starts_after=2027-03-15T00:00:00Z')->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.series_id', 'event:'.$series->id)
+            ->assertJsonPath('data.0.occurrences.0.id', $series->id.'@2027-03-21');
+        $this->getJson('/api/v1/events?group=series&sort=-starts_at&per_page=1')->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('meta.total', 2)->assertJsonPath('data.0.series_id', 'event:'.$single->id);
+        $this->getJson('/api/v1/events?group=series&status=all')->assertOk()->assertJsonCount(3, 'data');
+    }
+
     public function test_exception_validation_and_imported_events_are_protected(): void
     {
         $this->workspace();

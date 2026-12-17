@@ -18,7 +18,7 @@
                     "Events"
                 ],
                 "summary": "List native and imported events",
-                "description": "Returns event records and recurrence definitions, published events only and soonest start first unless status or sort say otherwise. Use calendar occurrences for expanded dates.",
+                "description": "Returns event records and recurrence definitions, published events only and soonest start first unless status or sort say otherwise. Use group=series for one entry per repeating series, or calendar occurrences for expanded dates in a window.",
                 "operationId": "7f33096a817e7236930659cbf660accb",
                 "parameters": [
                     {
@@ -72,6 +72,17 @@
                         }
                     },
                     {
+                        "name": "group",
+                        "in": "query",
+                        "description": "series returns one EventSeries entry per repeating series (native rule, Google Calendar series or calendar feed UID) with its occurrences, instead of one CanonicalEvent per record. Pagination then counts series.",
+                        "schema": {
+                            "type": "string",
+                            "enum": [
+                                "series"
+                            ]
+                        }
+                    },
+                    {
                         "name": "page",
                         "in": "query",
                         "schema": {
@@ -92,7 +103,7 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "Paginated events",
+                        "description": "Paginated events, or series with group=series",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -100,7 +111,14 @@
                                         "data": {
                                             "type": "array",
                                             "items": {
-                                                "$ref": "#/components/schemas/CanonicalEvent"
+                                                "oneOf": [
+                                                    {
+                                                        "$ref": "#/components/schemas/CanonicalEvent"
+                                                    },
+                                                    {
+                                                        "$ref": "#/components/schemas/EventSeries"
+                                                    }
+                                                ]
                                             }
                                         },
                                         "links": {
@@ -193,14 +211,13 @@
                     "Events"
                 ],
                 "summary": "List calendar occurrences",
-                "description": "Returns events overlapping a window of up to 93 days, sorted by start. Limited to 500 candidate events and 5,000 occurrences.",
+                "description": "Returns events overlapping a window of up to 93 days (the next 30 days by default), sorted by start. Limited to 500 candidate events and 5,000 occurrences.",
                 "operationId": "4d77f54ba86cb6aa991a93d962748934",
                 "parameters": [
                     {
                         "name": "from",
                         "in": "query",
-                        "description": "ISO date or timestamp.",
-                        "required": true,
+                        "description": "ISO date or timestamp. Defaults to the start of today (UTC). Encode a + offset as %2B.",
                         "schema": {
                             "type": "string",
                             "example": "2026-11-01T00:00:00Z"
@@ -209,8 +226,7 @@
                     {
                         "name": "to",
                         "in": "query",
-                        "description": "Exclusive ISO date or timestamp.",
-                        "required": true,
+                        "description": "Exclusive ISO date or timestamp. Defaults to 30 days after from.",
                         "schema": {
                             "type": "string",
                             "example": "2026-12-01T00:00:00Z"
@@ -1353,6 +1369,76 @@
                         "type": "string",
                         "format": "date-time",
                         "nullable": true
+                    }
+                },
+                "type": "object"
+            },
+            "EventSeries": {
+                "properties": {
+                    "series_id": {
+                        "description": "event:{id} for a native or single event, or {connection id}:{provider series ID} for imported repeats.",
+                        "type": "string",
+                        "example": "event:42"
+                    },
+                    "recurring": {
+                        "type": "boolean"
+                    },
+                    "occurrence_count": {
+                        "type": "integer"
+                    },
+                    "event": {
+                        "$ref": "#/components/schemas/CanonicalEvent"
+                    },
+                    "occurrences": {
+                        "type": "array",
+                        "items": {
+                            "properties": {
+                                "id": {
+                                    "type": "string",
+                                    "example": "42@2026-11-21"
+                                },
+                                "event_id": {
+                                    "type": "integer"
+                                },
+                                "occurrence_date": {
+                                    "type": "string",
+                                    "format": "date",
+                                    "nullable": true
+                                },
+                                "title": {
+                                    "type": "string"
+                                },
+                                "starts_at": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "nullable": true
+                                },
+                                "ends_at": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "nullable": true
+                                },
+                                "start_date": {
+                                    "type": "string",
+                                    "format": "date",
+                                    "nullable": true
+                                },
+                                "end_date": {
+                                    "type": "string",
+                                    "format": "date",
+                                    "nullable": true
+                                },
+                                "status": {
+                                    "type": "string",
+                                    "enum": [
+                                        "draft",
+                                        "published",
+                                        "cancelled"
+                                    ]
+                                }
+                            },
+                            "type": "object"
+                        }
                     }
                 },
                 "type": "object"
